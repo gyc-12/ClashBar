@@ -116,30 +116,38 @@ struct ConnectionsTabView: TranslatingView {
                     current: self.viewModel.visibleConnections.count,
                     total: min(self.connectionsStore.connections.count, 120))
 
-                let hasFilter = !self.viewModel.filterText.trimmed.isEmpty || self.viewModel.transportFilter != .all
-                let filteredIDs = self.viewModel.visibleConnections.map(\.id)
                 self.compactIconMenu(
                     symbol: "ellipsis.circle",
                     label: self.tr("ui.connections.actions"),
                     tint: self.nativeInfo.opacity(T.Opacity.solid),
                     size: T.compactRowHeight,
-                    fontSize: T.FontSize.callout)
-                {
-                    if hasFilter, !filteredIDs.isEmpty {
-                        Button(self.tr("ui.connections.close_filtered", filteredIDs.count)) {
-                            Task { await self.appViewModel.closeConnections(ids: filteredIDs) }
-                        }
-                    }
-                    Button(self.tr("ui.connections.close_all_menu"), role: .destructive) {
-                        self.confirmCloseAll = true
-                    }
-                    .disabled(self.connectionsStore.connections.isEmpty)
-                }
+                    fontSize: T.FontSize.callout,
+                    items: self.connectionsMenuItems)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
             self.filterTextField(self.tr("ui.placeholder.filter_connection"), text: self.$viewModel.filterText)
         }
+    }
+
+    private var connectionsMenuItems: [CompactMenuItem] {
+        let hasFilter = !self.viewModel.filterText.trimmed.isEmpty || self.viewModel.transportFilter != .all
+        let filteredIDs = self.viewModel.visibleConnections.map(\.id)
+        var items: [CompactMenuItem] = []
+
+        if hasFilter, !filteredIDs.isEmpty {
+            items.append(.action(self.tr("ui.connections.close_filtered", filteredIDs.count)) {
+                Task { await self.appViewModel.closeConnections(ids: filteredIDs) }
+            })
+        }
+        items.append(.action(
+            self.tr("ui.connections.close_all_menu"),
+            role: .destructive,
+            isDisabled: self.connectionsStore.connections.isEmpty)
+        {
+            self.confirmCloseAll = true
+        })
+        return items
     }
 
     var connectionsFilterMenu: some View {
@@ -203,7 +211,7 @@ struct ConnectionsTabView: TranslatingView {
         .onTapGesture { self.appViewModel.connectionDetailContext = conn }
         .onHover { self.viewModel.hoveredConnectionID = self.nextHovered(
             current: self.viewModel.hoveredConnectionID, target: conn.id, isHovering: $0) }
-        .contextMenu { self.connectionRowContextMenu(conn) }
+        .nativeContextMenu { self.connectionRowContextMenu(conn) }
     }
 
     private func connectionRowTopLine(host: String, ruleType: String, rulePayload: String) -> some View {
@@ -274,36 +282,35 @@ struct ConnectionsTabView: TranslatingView {
         }
     }
 
-    @ViewBuilder
-    private func connectionRowContextMenu(_ conn: ConnectionSummary) -> some View {
-        Button(self.tr("ui.diagnostics.connection_details")) { self.appViewModel.connectionDetailContext = conn }
+    private func connectionRowContextMenu(_ conn: ConnectionSummary) -> [CompactMenuItem] {
+        let model = self.appViewModel
+        var items: [CompactMenuItem] = [
+            .action(model.tr("ui.diagnostics.connection_details")) { model.connectionDetailContext = conn },
+        ]
         if let process = ApplicationRoutingCandidate.from(connection: conn) {
-            Button(self.tr("ui.app_rule.for_process")) {
-                Task { await self.appViewModel.openApplicationRuleEditor(selected: process) }
-            }.disabled(!self.appViewModel.canEditApplicationRules)
-                .help(self.tr(self.appViewModel.isRemoteTarget ? "ui.quick_rule.local_only" : "ui.app_rule.for_process"))
+            items.append(.action(
+                model.tr("ui.app_rule.for_process"),
+                isDisabled: !model.canEditApplicationRules,
+                toolTip: model.tr(model.isRemoteTarget ? "ui.quick_rule.local_only" : "ui.app_rule.for_process"))
+            {
+                Task { await model.openApplicationRuleEditor(selected: process) }
+            })
         }
-        QuickRuleContextMenu(targets: QuickRuleTarget.from(connection: conn))
-
-        Button(role: .destructive) {
-            Task { await self.appViewModel.closeConnection(id: conn.id) }
-        } label: {
-            Label(self.tr("ui.action.close_connection"), systemImage: "xmark.circle")
+        items.append(.separator)
+        items += QuickRuleContextMenu.menuItems(targets: QuickRuleTarget.from(connection: conn), appViewModel: model)
+        items.append(.separator)
+        items.append(.action(model.tr("ui.action.close_connection"), role: .destructive, symbol: "xmark.circle") {
+            Task { await model.closeConnection(id: conn.id) }
+        })
+        if let host = model.resolvedConnectionHost(for: conn) {
+            items.append(.action(model.tr("ui.action.copy_host"), symbol: "doc.on.doc") {
+                model.copyConnectionHost(host)
+            })
         }
-
-        if let host = appViewModel.resolvedConnectionHost(for: conn) {
-            Button {
-                self.appViewModel.copyConnectionHost(host)
-            } label: {
-                Label(self.tr("ui.action.copy_host"), systemImage: "doc.on.doc")
-            }
-        }
-
-        Button {
-            self.appViewModel.copyConnectionID(conn.id)
-        } label: {
-            Label(self.tr("ui.action.copy_connection_id"), systemImage: "number")
-        }
+        items.append(.action(model.tr("ui.action.copy_connection_id"), symbol: "number") {
+            model.copyConnectionID(conn.id)
+        })
+        return items
     }
 
     func connectionsMetricColumn(

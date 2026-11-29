@@ -1,5 +1,10 @@
 import AppKit
 
+struct ProxySelectionSummary: Equatable {
+    let inlineText: String
+    let fullChainText: String
+}
+
 @MainActor
 extension AppViewModel {
     func switchMode(to target: CoreMode) async {
@@ -275,6 +280,16 @@ extension AppViewModel {
             current = next
         }
         return chain
+    }
+
+    nonisolated static func formattedSelectionSummary(chain: [String]) -> ProxySelectionSummary? {
+        guard chain.count > 1 else { return nil }
+        return ProxySelectionSummary(inlineText: chain.dropFirst().joined(separator: " › "),
+                                     fullChainText: chain.joined(separator: " → "))
+    }
+
+    func resolvedProxySelectionSummary(for node: String) -> ProxySelectionSummary? {
+        Self.formattedSelectionSummary(chain: self.proxySelectionChain(startingAt: node))
     }
 
     func controllerHost() -> String {

@@ -455,7 +455,7 @@ extension AppViewModel {
         var delaySamples: [String: [ProxyLatencySample]] = [:]
         var nodeTypes: [String: String] = [:]
         for proxy in response.proxies.values {
-            if proxy.all.isEmpty, let type = proxy.type.trimmedNonEmpty {
+            if let type = proxy.type.trimmedNonEmpty {
                 nodeTypes[proxy.name] = type
             }
             if !proxy.delayHistory.isEmpty {

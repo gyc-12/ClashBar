@@ -6,15 +6,12 @@ private typealias T = MenuBarLayoutTokens
 struct ProxyTabView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @EnvironmentObject var proxyStore: ProxyStore
-    @EnvironmentObject var trafficStore: TrafficStore
-    @EnvironmentObject var connectionsStore: ConnectionsStore
     @ObservedObject var rootViewModel: ProxyGroupsViewModel
 
     @AppStorage("clashbar.proxy.group.sort_nodes_by_latency") var sortGroupNodesByLatency: Bool = false
     @AppStorage("clashbar.proxy.group.show_latency_history") var showLatencyHistory: Bool = false
     @AppStorage("clashbar.proxy.group.hide_hidden") var hideHiddenProxyGroups: Bool = true
     @AppStorage("clashbar.proxy.providers.collapsed") var isProxyProvidersCollapsed: Bool = false
-    @AppStorage("clashbar.proxy.traffic.show_chart") var showTrafficChart: Bool = false
 
     @State var hoveredProviderName: String?
     @State var hoveredProxyGroupName: String?
@@ -22,6 +19,108 @@ struct ProxyTabView: TranslatingView {
 
     var body: some View {
         self.proxyTabBody
+    }
+}
+
+struct ProxyTrafficOverviewSection: TranslatingView {
+    @EnvironmentObject var appViewModel: AppViewModel
+    @EnvironmentObject var trafficStore: TrafficStore
+    @EnvironmentObject var connectionsStore: ConnectionsStore
+    @AppStorage("clashbar.proxy.traffic.show_chart") var showTrafficChart: Bool = false
+
+    var body: some View {
+        if !self.appViewModel.isRuntimeRunning {
+            self.stoppedCoreStatusCard
+        } else {
+            VStack(alignment: .leading, spacing: T.space6) {
+                HStack(spacing: T.space8) {
+                    self.compactSpeedItem(symbol: "arrow.down", tint: self.nativePositive,
+                                          rate: self.trafficStore.traffic.down,
+                                          total: self.trafficStore.displayDownTotal,
+                                          label: self.tr("ui.traffic.download"))
+                    self.compactSpeedItem(symbol: "arrow.up", tint: self.nativeInfo,
+                                          rate: self.trafficStore.traffic.up,
+                                          total: self.trafficStore.displayUpTotal,
+                                          label: self.tr("ui.traffic.upload"))
+                    Spacer(minLength: 0)
+                    HStack(spacing: T.space6) {
+                        Label("\(self.connectionsStore.connectionsCount)", systemImage: "link")
+                            .help(self.tr("ui.traffic.connections", self.connectionsStore.connectionsCount))
+                            .accessibilityLabel(self.tr("ui.traffic.connections", self.connectionsStore.connectionsCount))
+                        Label(ValueFormatter.bytesInteger(self.trafficStore.memory.inuse), systemImage: "memorychip")
+                            .help(self.tr("ui.traffic.memory"))
+                            .accessibilityLabel(self.tr("ui.traffic.memory") + ": " + ValueFormatter.bytesInteger(self.trafficStore.memory.inuse))
+                    }
+                    .font(.appMono(size: T.FontSize.caption))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                if self.showTrafficChart {
+                    TrafficSparklineView(upValues: self.trafficStore.trafficHistoryUp, downValues: self.trafficStore.trafficHistoryDown)
+                        .frame(height: 52)
+                }
+            }
+            .appSectionCard(padding: T.space8)
+        }
+    }
+
+    private var stoppedCoreStatusCard: some View {
+        let isRemote = self.appViewModel.isRemoteTarget
+        let hasConfig = self.appViewModel.configService.selectedConfig != nil
+        let symbol = isRemote ? "network.slash" : hasConfig ? "stop.circle" : "doc.badge.plus"
+        let tint = isRemote ? self.nativeWarning : hasConfig ? self.nativeSecondaryLabel : self.nativeInfo
+        let titleKey = isRemote ? "ui.proxy.status.remote_unreachable"
+            : hasConfig ? "ui.proxy.status.core_stopped" : "ui.proxy.status.no_config"
+
+        return HStack(spacing: T.space8) {
+            IconBadge(symbol: symbol, tint: tint, size: 22)
+            Text(self.tr(titleKey))
+                .font(.app(size: T.FontSize.callout, weight: .medium))
+                .foregroundStyle(self.nativePrimaryLabel)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: T.space4)
+            if isRemote {
+                Button(self.tr("ui.action.refresh")) {
+                    Task { await self.appViewModel.refreshFromAPI(includeSlowCalls: true) }
+                }
+                .appBorderedButtonStyle()
+                .controlSize(.small)
+            } else if hasConfig {
+                Button(self.tr("app.primary.start")) {
+                    Task { await self.appViewModel.startCore(trigger: .manual) }
+                }
+                .appBorderedButtonStyle(prominent: true)
+                .controlSize(.small)
+                .disabled(self.appViewModel.isCoreActionProcessing)
+            } else {
+                Button(self.tr("ui.quick.import_local_config")) {
+                    self.appViewModel.importLocalConfigFile()
+                }
+                .appBorderedButtonStyle(prominent: true)
+                .controlSize(.small)
+            }
+        }
+        .appSectionCard(padding: T.space8)
+    }
+
+    private func compactSpeedItem(symbol: String, tint: Color, rate: Int64, total: Int64, label: String) -> some View {
+        let speedText = ValueFormatter.speed(rate)
+        let totalText = self.tr("ui.traffic.total", ValueFormatter.bytesCompact(total))
+        return HStack(spacing: T.space2) {
+            Image(systemName: symbol)
+                .font(.app(size: T.FontSize.micro, weight: .bold))
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(speedText)
+                .font(.appMono(size: T.FontSize.callout, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(T.minimumScale)
+        }
+        .help("\(label): \(speedText) · \(totalText)")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label) \(speedText), \(totalText)")
     }
 }
 
@@ -276,7 +375,7 @@ struct ConfigSwitcherMenu: TranslatingView {
 extension ProxyTabView {
     var proxyTabBody: some View {
         VStack(alignment: .leading, spacing: T.sectionSpacing) {
-            self.trafficOverview
+            ProxyTrafficOverviewSection()
             self.proxyQuickRows
             if self.appViewModel.canManageProxyProviders || !self.proxyStore.sortedProxyProviderNames.isEmpty {
                 proxyProvidersSection
@@ -286,105 +385,9 @@ extension ProxyTabView {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder
-    var trafficOverview: some View {
-        if !self.appViewModel.isRuntimeRunning {
-            self.stoppedCoreStatusCard
-        } else {
-            VStack(alignment: .leading, spacing: T.space6) {
-                HStack(spacing: T.space8) {
-                    self.compactSpeedItem(symbol: "arrow.down", tint: self.nativePositive,
-                                          rate: self.trafficStore.traffic.down,
-                                          total: self.trafficStore.displayDownTotal,
-                                          label: self.tr("ui.traffic.download"))
-                    self.compactSpeedItem(symbol: "arrow.up", tint: self.nativeInfo,
-                                          rate: self.trafficStore.traffic.up,
-                                          total: self.trafficStore.displayUpTotal,
-                                          label: self.tr("ui.traffic.upload"))
-                    Spacer(minLength: 0)
-                    HStack(spacing: T.space6) {
-                        Label("\(self.connectionsStore.connectionsCount)", systemImage: "link")
-                            .help(self.tr("ui.traffic.connections", self.connectionsStore.connectionsCount))
-                            .accessibilityLabel(self.tr("ui.traffic.connections", self.connectionsStore.connectionsCount))
-                        Label(ValueFormatter.bytesInteger(self.trafficStore.memory.inuse), systemImage: "memorychip")
-                            .help(self.tr("ui.traffic.memory"))
-                            .accessibilityLabel(self.tr("ui.traffic.memory") + ": " + ValueFormatter.bytesInteger(self.trafficStore.memory.inuse))
-                    }
-                    .font(.appMono(size: T.FontSize.caption))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                }
-                if self.showTrafficChart {
-                    TrafficSparklineView(upValues: self.trafficStore.trafficHistoryUp, downValues: self.trafficStore.trafficHistoryDown)
-                        .frame(height: 52)
-                }
-            }
-            .appSectionCard(padding: T.space8)
-        }
-    }
-
-    private var stoppedCoreStatusCard: some View {
-        let isRemote = self.appViewModel.isRemoteTarget
-        let hasConfig = self.appViewModel.configService.selectedConfig != nil
-        let symbol = isRemote ? "network.slash" : hasConfig ? "stop.circle" : "doc.badge.plus"
-        let tint = isRemote ? self.nativeWarning : hasConfig ? self.nativeSecondaryLabel : self.nativeInfo
-        let titleKey = isRemote ? "ui.proxy.status.remote_unreachable"
-            : hasConfig ? "ui.proxy.status.core_stopped" : "ui.proxy.status.no_config"
-
-        return HStack(spacing: T.space8) {
-            IconBadge(symbol: symbol, tint: tint, size: 22)
-            Text(self.tr(titleKey))
-                .font(.app(size: T.FontSize.callout, weight: .medium))
-                .foregroundStyle(self.nativePrimaryLabel)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Spacer(minLength: T.space4)
-            if isRemote {
-                Button(self.tr("ui.action.refresh")) {
-                    Task { await self.appViewModel.refreshFromAPI(includeSlowCalls: true) }
-                }
-                .appBorderedButtonStyle()
-                .controlSize(.small)
-            } else if hasConfig {
-                Button(self.tr("app.primary.start")) {
-                    Task { await self.appViewModel.startCore(trigger: .manual) }
-                }
-                .appBorderedButtonStyle(prominent: true)
-                .controlSize(.small)
-                .disabled(self.appViewModel.isCoreActionProcessing)
-            } else {
-                Button(self.tr("ui.quick.import_local_config")) {
-                    self.appViewModel.importLocalConfigFile()
-                }
-                .appBorderedButtonStyle(prominent: true)
-                .controlSize(.small)
-            }
-        }
-        .appSectionCard(padding: T.space8)
-    }
-
-    private func compactSpeedItem(symbol: String, tint: Color, rate: Int64, total: Int64, label: String) -> some View {
-        let speedText = ValueFormatter.speed(rate)
-        let totalText = self.tr("ui.traffic.total", ValueFormatter.bytesCompact(total))
-        return HStack(spacing: T.space2) {
-            Image(systemName: symbol)
-                .font(.app(size: T.FontSize.micro, weight: .bold))
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            Text(speedText)
-                .font(.appMono(size: T.FontSize.callout, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(T.minimumScale)
-        }
-        .help("\(label): \(speedText) · \(totalText)")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(label) \(speedText), \(totalText)")
-    }
-
     var proxyQuickRows: some View {
         VStack(spacing: T.space8) {
-            HStack(alignment: .top, spacing: T.space10) {
+            HStack(alignment: .top, spacing: T.space8) {
                 QuickToggleTile(title: self.tr("ui.quick.system_proxy"),
                                 state: self.tr(self.proxyStore.isProxySyncing ? "ui.quick.applying" : self.appViewModel.isSystemProxyEnabled ? "ui.quick.on" : "ui.quick.off"),
                                 tint: self.nativeInfo,
@@ -393,7 +396,10 @@ extension ProxyTabView {
                                 }), disabled: self.proxyStore.isProxySyncing) {
                     self.systemProxyCompositeIcon
                 } accessory: {
-                    if let scope = self.systemProxyScopeLabel {
+                    if self.proxyStore.isProxySyncing {
+                        Text(self.tr("ui.quick.applying"))
+                            .foregroundStyle(self.nativeInfo)
+                    } else if let scope = self.systemProxyScopeLabel {
                         Text(scope).foregroundStyle(self.shouldShowSystemProxyRemoteWarning ? self.nativeWarning : self.nativeSecondaryLabel)
                             .help(self.tr("ui.system_proxy.remote_target_warning"))
                     }
@@ -406,7 +412,12 @@ extension ProxyTabView {
                                 }), disabled: !self.appViewModel.isTunToggleEnabled) {
                     IconBadge(symbol: "shield.lefthalf.filled", tint: self.nativeTeal)
                 } accessory: {
-                    self.tunStackMenu
+                    if self.appViewModel.isTunSyncing {
+                        Text(self.tr("ui.quick.applying"))
+                            .foregroundStyle(self.nativeInfo)
+                    } else {
+                        self.tunStackMenu
+                    }
                 }
             }
             if let failure = self.systemProxyInlineFailureText {
@@ -433,14 +444,12 @@ extension ProxyTabView {
                 .help(unsupported ? self.tr("app.tun.mips_requires_upgrade", AppViewModel.mipsStackMinimumCoreVersion) : self.tr("ui.quick.tun_stack_switch_hint"))
             }
         } label: {
-            HStack(spacing: 3) {
-                Text(self.appViewModel.tunStack?.trimmedNonEmpty ?? "system")
-                    .font(.appMono(size: T.FontSize.caption))
-                Image(systemName: "chevron.down").font(.app(size: 8, weight: .semibold))
-            }
-            .foregroundStyle(self.appViewModel.isTunEnabled ? self.nativeTeal : self.nativeSecondaryLabel)
+            Text(self.appViewModel.tunStack?.trimmedNonEmpty ?? "system")
+                .font(.appMono(size: T.FontSize.caption))
+                + Text(" ⌄").font(.app(size: 9))
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .tint(self.appViewModel.isTunEnabled ? self.nativeTeal : self.nativeSecondaryLabel)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).controlSize(.mini).fixedSize()
         .disabled(!self.appViewModel.isTunToggleEnabled)
         .help(self.tr("ui.quick.tun_stack_switch_hint"))
         .accessibilityLabel(self.tr("ui.quick.tun_stack"))

@@ -418,16 +418,25 @@ struct RulesTabView: TranslatingView {
         .help(rule.nativeEntry?.raw ?? "\(typeText),\(targetText),\(policyText)")
         .onHover { self.hoveredRuleKey = self.nextHovered(
             current: self.hoveredRuleKey, target: rowKey, isHovering: $0) }
-        .contextMenu {
-            if let statistics = rule.statistics {
-                Text(self.tr("ui.diagnostics.hit_count", statistics.hitCount.map { "\($0)" } ?? "—"))
-                Text(self.tr("ui.diagnostics.last_hit", statistics.hitAt.map(ValueFormatter.dateTime) ?? "—"))
-            }
-            if let entry = rule.nativeEntry {
-                Button(self.tr("ui.native_rule.edit")) { self.appViewModel.openNativeRuleEditor(entry) }.disabled(!self.appViewModel.canEditQuickRules)
-            }
-            QuickRuleContextMenu(targets: QuickRuleTarget.from(rule: rule).map { [$0] } ?? [])
+        .nativeContextMenu { self.ruleRowMenuItems(rule) }
+    }
+
+    private func ruleRowMenuItems(_ rule: RuleItem) -> [CompactMenuItem] {
+        let model = self.appViewModel
+        var items: [CompactMenuItem] = []
+        if let statistics = rule.statistics {
+            items.append(.info(model.tr("ui.diagnostics.hit_count", statistics.hitCount.map { "\($0)" } ?? "—")))
+            let lastHit = statistics.hitAt.map(ValueFormatter.dateTime) ?? "—"
+            items.append(.info(model.tr("ui.diagnostics.last_hit", lastHit)))
         }
+        if let entry = rule.nativeEntry {
+            items.append(.action(model.tr("ui.native_rule.edit"), isDisabled: !model.canEditQuickRules) {
+                model.openNativeRuleEditor(entry)
+            })
+        }
+        items.append(.separator)
+        let targets = QuickRuleTarget.from(rule: rule).map { [$0] } ?? []
+        return items + QuickRuleContextMenu.menuItems(targets: targets, appViewModel: model)
     }
 
     private func ruleStatisticsHelp(_ rule: RuleItem, providerCount: Int?) -> String {

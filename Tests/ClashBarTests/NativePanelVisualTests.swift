@@ -303,18 +303,28 @@ struct NativePanelVisualTests {
     }
 
     private func nodeMenu(language: AppLanguage) -> some View {
-        AttachedPopoverSurface(width: 320, maxHeight: 350) {
-            AppSectionHeader("OpenAI", symbol: "point.3.connected.trianglepath.dotted", count: "6")
+        let nodes: [(name: String, type: String, path: [String], delay: Int)] = [
+            ("HK", "URLTest", ["香港-IEPL-高速-01"], 180),
+            ("DIRECT", "Direct", [], 1),
+            ("PROXY", "Selector", ["HK", "香港-IEPL-高速-01"], 180),
+            ("Timeout", "Trojan", [], 0), ("Untested", "Trojan", [], -1),
+            ("Premium international route with a very long node name", "Trojan", [], 420),
+        ]
+        return AttachedPopoverSurface(width: 320, maxHeight: 350) {
+            AppSectionHeader("OpenAI", symbol: "point.3.connected.trianglepath.dotted", count: "\(nodes.count)")
             SheetNote(text: L10n.t("ui.diagnostics.popover_note", language: language))
                 .padding(.bottom, 8)
-            ForEach(Array(zip(["Hong Kong 01", "Singapore Premium", "US West 02", "Timeout", "Untested", "Premium international route with a very long node name"],
-                              [42, 180, 420, 0, -1, 149])), id: \.0) { name, delay in
+            ForEach(nodes, id: \.name) { node in
+                let delay = node.delay
+                let summary = AppViewModel.formattedSelectionSummary(chain: [node.name] + node.path)
                 let samples = delay < 0 ? [] : [delay]
                 let text = L10n.t(delay < 0 ? "ui.common.na" : delay == 0 ? "ui.common.timeout" : "ui.common.latency_ms",
                                   language: language, delay)
-                ProxyGroupPopoverNodeItem(title: name, typeText: "Trojan", delayText: text, delaySamples: samples,
+                ProxyGroupPopoverNodeItem(title: node.name, typeText: node.type,
+                                          resolvedSelectionText: summary?.inlineText, selectionChainHelpText: summary?.fullChainText,
+                                          delayText: text, delaySamples: samples,
                                           latestSample: delay < 0 ? nil : ProxyLatencySample(delay: delay, time: Date().addingTimeInterval(-180)),
-                                          language: language, isTesting: name == "Untested", selected: name == "Singapore Premium",
+                                          language: language, isTesting: node.name == "HK", selected: node.name == "PROXY",
                                           testLatencyLabel: L10n.t("ui.action.test_latency", language: language),
                                           onTestLatency: {}, action: {})
             }

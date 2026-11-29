@@ -228,21 +228,14 @@ struct LogsTabView: TranslatingView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .contextMenu {
-            if log.source == .mihomo {
-                QuickRuleContextMenu(targets: QuickRuleTarget.from(log: log.message))
-            }
-            Button {
-                self.appViewModel.copyLogMessage(log)
-            } label: {
-                Label(self.tr("ui.action.copy_log_message"), systemImage: "doc.on.doc")
-            }
-
-            Button {
-                self.appViewModel.copyLogEntry(log)
-            } label: {
-                Label(self.tr("ui.action.copy_log_entry"), systemImage: "doc.plaintext")
-            }
+        .nativeContextMenu {
+            let model = self.appViewModel
+            let targets = log.source == .mihomo ? QuickRuleTarget.from(log: log.message) : []
+            return QuickRuleContextMenu.menuItems(targets: targets, appViewModel: model) + [
+                .separator,
+                .action(model.tr("ui.action.copy_log_message"), symbol: "doc.on.doc") { model.copyLogMessage(log) },
+                .action(model.tr("ui.action.copy_log_entry"), symbol: "doc.plaintext") { model.copyLogEntry(log) },
+            ]
         }
     }
 

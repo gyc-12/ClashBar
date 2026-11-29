@@ -156,25 +156,20 @@ struct QuickRuleEditorView: TranslatingView {
     }
 }
 
-struct QuickRuleContextMenu: TranslatingView {
-    @EnvironmentObject var appViewModel: AppViewModel
-    let targets: [QuickRuleTarget]
-
-    var body: some View {
-        if !self.targets.isEmpty {
-            Divider()
-            Menu(self.tr("ui.quick_rule.add")) {
-                if self.appViewModel.isRemoteTarget {
-                    Text(self.tr("ui.quick_rule.local_only"))
-                } else {
-                    ForEach(self.targets) { target in
-                        Button("\(target.value) · \(target.type.rawValue)") {
-                            self.appViewModel.openQuickRuleEditor(target: target)
-                        }
-                        .disabled(!self.appViewModel.canEditQuickRules)
-                    }
+@MainActor
+enum QuickRuleContextMenu {
+    static func menuItems(targets: [QuickRuleTarget], appViewModel: AppViewModel) -> [CompactMenuItem] {
+        guard !targets.isEmpty else { return [] }
+        let items: [CompactMenuItem]
+        if appViewModel.isRemoteTarget {
+            items = [.info(appViewModel.tr("ui.quick_rule.local_only"))]
+        } else {
+            items = targets.map { target in
+                .action("\(target.value) · \(target.type.rawValue)", isDisabled: !appViewModel.canEditQuickRules) {
+                    appViewModel.openQuickRuleEditor(target: target)
                 }
             }
         }
+        return [.submenu(appViewModel.tr("ui.quick_rule.add"), items: items)]
     }
 }

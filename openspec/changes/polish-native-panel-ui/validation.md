@@ -37,3 +37,73 @@
 ## Limits
 
 隐藏窗口中的原生开关和默认按钮可能呈现非活动灰色；以位置和状态文字确认其值。本次未启动打包 App 进行真实悬停、键盘、VoiceOver 或系统设置切换联调。SDK 的减少透明度环境值只读，预览检查同一实色背景分支，未修改系统设置。真实核心业务验收继续沿用 `DEVELOPMENT.md` 中的独立进程和临时工作目录流程。
+
+## Native Menu Interaction Fix
+
+2026-11-28 修复代理页策略组更多菜单的二级菜单被高频刷新撕毁的问题。流量概览订阅隔离到 `ProxyTrafficOverviewSection`；紧凑图标菜单改为点击时构建原生 `NSMenu`，支持动作、勾选开关、二级菜单、分隔线、禁用状态和动作回调；菜单绑定锚点视图并按 flipped 坐标定位，保留宿主外观与局部坐标体系；禁用态破坏性项交给系统置灰；窗口抑制放行系统菜单窗口。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，无编译警告 |
+| `swift test` | 100 项测试通过，23 个套件；可选真实核心与预览测试按环境跳过 |
+| `NativePanelPresentationTests` | 新增菜单构建、勾选状态、禁用项、二级菜单、动作回调、破坏性项颜色、锚点坐标和窗口抑制测试，全部通过 |
+| `PanelDiagnosticsAndGroupsTests` | 通过 |
+| `ProxyPanelToolsTests` | 通过 |
+| `make spec-check` | 10 个变更全部通过严格校验 |
+| `make graph` | 已同步，查询 `CompactIconMenu` 与 `ProxyTabView` 的调用关系 |
+| SwiftFormat / SwiftLint | 已对改动文件与 `HEAD` 基线比较，无新增规则问题；仓库原有的格式告警未在本次扩大 |
+
+改动文件：`ProxyTabView.swift`、`MenuBarCommonViews.swift`、`ProxyProvidersAndGroupsView.swift`、`ConnectionsTabView.swift`、`AppDelegate.swift`、`NativePanelPresentationTests.swift`。未提交 `.codegraph/`，未启动或操作用户运行中的 mihomo 核心。
+
+## Compact Proxy Toggle Cards
+
+2026-11-28 按用户确认的「方案 B（去冗余状态字极简双列卡片）」优化代理页系统代理与 TUN 开关卡片。`QuickToggleTile` 改为单排横向卡片：左侧 24pt 图标，中间 12pt semibold 单行标题与可选副行，右侧 mini 原生开关；水平内边距 8pt、垂直内边距 7pt，文字块最小高度 30pt。去除常驻「已开启 / 已关闭」文案，副行只显示「正在应用」、远程作用域或协议栈菜单。开启态使用主题色轻底染（浅色 0.055、深色 0.10）和细描边（浅色 0.25、深色 0.34），减少透明度时底染加深并依靠实色卡片背景保持可读；关闭态维持中性卡片。双卡间距从 10pt 收紧到 8pt，失败提示条保留在两卡下方。
+
+TUN 协议栈菜单保持 10pt 等宽文本与小箭头、独立点击热区、协议栈选项、mips 版本禁用、悬浮提示与辅助功能标签。由于 macOS borderless 菜单样式会把 `Image` 图标移到标签前，箭头改用文本字符以保持在 `system` 之后。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，无编译警告 |
+| `swift test` | 101 项测试、23 个套件全部通过；可选真实核心与预览测试按环境跳过 |
+| `NativePanelPresentationTests` | 12 项通过，新增 `NSHostingView` 布局回归：单行与双行卡片均为 44pt 且高度差小于 0.5pt |
+| `PanelDiagnosticsAndGroupsTests` | 4 项通过 |
+| `ProxyPanelToolsTests` | 5 项通过 |
+| `make spec-check` | 10 个变更全部通过严格校验 |
+| 代理页视觉预览 | `CLASHBAR_TEST_RENDER_DIR=.build/ui-preview-toggle` 通过；核对中英文、浅深色四张代理页，双卡等高、标题单行、协议栈副行与开启态染色正常 |
+| `git diff --check` | 通过 |
+
+改动文件：`AppPresentationComponents.swift`、`ProxyTabView.swift`、`NativePanelPresentationTests.swift`、`spec.md`、`design.md`、`tasks.md`、`validation.md`。预览输出位于被忽略的 `.build/ui-preview-toggle/`。未提交 `.codegraph/`，未启动或操作用户运行中的 mihomo 核心，保留上一轮原生二级菜单改动。
+
+限制：隐藏窗口中的原生开关可能呈现非活动灰色，开关值以卡片染色和辅助功能状态为准；减少透明度分支未在系统设置中实际切换，仅核对实色背景路径；「正在应用」与远程作用域副行共用同一行布局，未单独导出截图。
+
+## Nested Group Selection in Node Menus
+
+2026-11-29，方案 A 复用运行态 `now` 链，类型表同时保留叶节点与组的类型。模拟控制器响应验证了 `URLTest` / `Selector` 能进入菜单、选择变化后链路随之更新、遇到循环不重复；空组和缺少 `now` 的组没有副行。没有改动选节点、测速或配置写入操作。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，0 个编译警告 |
+| `swift test --filter 'NativePanelPresentationTests\|PanelDiagnosticsAndGroupsTests\|ProxyPanelToolsTests'` | 15 + 4 + 5 项全部通过；包含空链、叶节点、单层和多层链格式，以及实际菜单内两行的边界测量 |
+| 菜单几何 | 在 320 × 260pt 上限的 `AttachedPopoverSurface` 内，DIRECT 和带超长链的 PROXY 分别高 40 / 46pt；两行均占水平 8…312pt，未溢出 |
+| `swift test` | 23 个套件，104 项中 89 项执行通过，15 项按环境条件跳过，0 失败 |
+| `CLASHBAR_TEST_RENDER_DIR=.build/ui-preview-nested-nodes swift test --filter NativePanelVisualTests` | 2 项通过，共导出 156 张 PNG；核对其中 8 张节点菜单图 |
+| `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
+| CodeGraph | 已同步并查询链路解析与菜单行的调用关系，索引仍被忽略 |
+
+预览位于 `.build/ui-preview-nested-nodes/`：`node-menu-{zh-Hans,en}-{light,dark}.png` 和 `node-menu-history-{zh-Hans,en}-{light,dark}.png`。HK 的 `URLTest` 和 PROXY 的 `Selector` 紧跟组名；两者的单层 / 多层副行均与标题起点对齐。DIRECT 与普通长节点名保持单行。开启历史后链路与延迟条仍分列；HK 测速中显示的测量时间未遮挡副行。
+
+测试使用隔离夹具，未启动或操作用户的 mihomo 核心。未在运行中的 App 上手动触发悬停提示或 VoiceOver 朗读；预览中的测速中状态仅验证与悬停共用的测量时间布局。
+
+## Live Row Context Menus
+
+2026-11-29，连接、日志与规则行改为在上下文点击当刻创建原生菜单快照，不暂停列表刷新。三页沿用原有目标解析和编辑入口，打开的菜单不再依赖 SwiftUI 行的生命周期。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，0 个编译警告 |
+| `swift test --filter 'NativePanelPresentationTests\|QuickRoutingRuleTests\|NativeRuleViewModelTests\|RoutingDiagnosticsTests\|ApplicationRoutingTests'` | 设置 `CLASHBAR_TEST_RENDER_DIR=.build/row-context-previews`，7 个套件的 55 项全部执行通过（包括 3 个可选渲染测试），0 个编译警告 |
+| `NativePanelPresentationTests` | 新增 5 项：只读项、图标、提示与分隔线；本地启用/禁用快照和选中目标回调；远程限制和空目标；上下文事件判定；隐藏窗口中普通点击命中原按钮、右键和 Control + 左键按需读取最新快照 |
+| `swift test` | 常规环境下 23 个套件，109 项中 94 项执行通过，15 项环境可选测试跳过，0 失败 |
+| `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
+
+另在隐藏的 `NSHostingView` 中使用进程内 AppKit 事件队列核对真实窗口的命中路径：右键、Control + 左键命中覆盖层，普通左键和鼠标移动不命中。没有启动打包 App 或在用户会话中手动跟踪弹出菜单，未启动或操作 mihomo 核心。

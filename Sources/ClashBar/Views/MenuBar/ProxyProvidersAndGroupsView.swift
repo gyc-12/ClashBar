@@ -148,14 +148,16 @@ extension ProxyTabView {
                             label: tr("ui.proxy_provider.manage"),
                             tint: nativeInfo.opacity(T.Opacity.solid),
                             size: 22,
-                            fontSize: T.FontSize.callout)
-                        {
-                            Button(tr("ui.proxy_provider.edit")) { appViewModel.openProxyProviderEditor(.edit, name: name) }
-                            Button(tr("ui.proxy_provider.delete"), role: .destructive) {
-                                appViewModel.openProxyProviderEditor(.delete, name: name)
-                            }
-                        }
-                        .disabled(!appViewModel.canStartProxyProviderEdit)
+                            fontSize: T.FontSize.callout,
+                            items: [
+                                .action(tr("ui.proxy_provider.edit")) {
+                                    appViewModel.openProxyProviderEditor(.edit, name: name)
+                                },
+                                .action(tr("ui.proxy_provider.delete"), role: .destructive) {
+                                    appViewModel.openProxyProviderEditor(.delete, name: name)
+                                },
+                            ])
+                            .disabled(!appViewModel.canStartProxyProviderEdit)
                     }
                 }
             }
@@ -243,6 +245,39 @@ extension ProxyTabView {
             action: action)
     }
 
+    var proxyGroupMenuItems: [CompactMenuItem] {
+        var items: [CompactMenuItem] = [
+            .action(tr("ui.sites.title")) {
+                appViewModel.showsSiteChecks = true
+            },
+            .toggle(tr("ui.groups.fold"), isOn: appViewModel.foldTimeoutNodes) { isOn in
+                appViewModel.foldTimeoutNodes = isOn
+            },
+        ]
+
+        guard appViewModel.canManageProxyProviders,
+              let document = appViewModel.nativeProxyProviderDocument
+        else {
+            return items
+        }
+
+        items.append(.action(
+            tr("ui.groups.create"),
+            isDisabled: !appViewModel.canStartProxyProviderEdit)
+        {
+            appViewModel.openNewGroupEditor()
+        })
+        items.append(.submenu(
+            tr("ui.groups.edit"),
+            isDisabled: !appViewModel.canStartProxyProviderEdit || document.groups.isEmpty,
+            items: document.groups.map { group in
+                .action(group.name) {
+                    appViewModel.openGroupEditor(group.name)
+                }
+            }))
+        return items
+    }
+
     var proxyGroupsSection: some View {
         let groups = rootViewModel.filteredProxyGroups
 
@@ -258,20 +293,8 @@ extension ProxyTabView {
                         label: tr("ui.groups.options"),
                         tint: nativeInfo.opacity(T.Opacity.solid),
                         size: T.compactRowHeight,
-                        fontSize: T.FontSize.callout)
-                    {
-                        Button(tr("ui.sites.title")) { appViewModel.showsSiteChecks = true }
-                        Toggle(tr("ui.groups.fold"), isOn: $appViewModel.foldTimeoutNodes)
-                        if appViewModel.canManageProxyProviders, let document = appViewModel.nativeProxyProviderDocument {
-                            Button(tr("ui.groups.create")) { appViewModel.openNewGroupEditor() }
-                                .disabled(!appViewModel.canStartProxyProviderEdit)
-                            Menu(tr("ui.groups.edit")) {
-                                ForEach(document.groups) { group in
-                                    Button(group.name) { appViewModel.openGroupEditor(group.name) }
-                                }
-                            }.disabled(!appViewModel.canStartProxyProviderEdit || document.groups.isEmpty)
-                        }
-                    }
+                        fontSize: T.FontSize.callout,
+                        items: self.proxyGroupMenuItems)
                     self.compactTopIcon(
                         sortGroupNodesByLatency ? "timer" : "list.number",
                         label: tr(
@@ -434,7 +457,9 @@ extension ProxyTabView {
                 let folded = appViewModel.foldedNodes(in: group)
                 FoldableNodesList(nodes: nodes, folded: folded, title: tr("ui.groups.timeouts", folded.count), emptyText: tr("ui.common.na")) { node in
                     let samples = appViewModel.delaySamples(group: group.name, node: node)
+                    let summary = appViewModel.resolvedProxySelectionSummary(for: node)
                     ProxyGroupPopoverNodeItem(title: node, typeText: proxyStore.proxyNodeTypes[node].trimmedNonEmpty,
+                                              resolvedSelectionText: summary?.inlineText, selectionChainHelpText: summary?.fullChainText,
                                               delayText: appViewModel.delayText(group: group.name, node: node),
                                               delaySamples: samples,
                                               latestSample: appViewModel.latencySamples(group: group.name, node: node).last,
@@ -607,6 +632,8 @@ struct FoldableNodesList<Row: View>: View {
 struct ProxyGroupPopoverNodeItem: View {
     let title: String
     let typeText: String?
+    var resolvedSelectionText: String? = nil
+    var selectionChainHelpText: String? = nil
     let delayText: String
     let delaySamples: [Int]
     let latestSample: ProxyLatencySample?
@@ -619,39 +646,84 @@ struct ProxyGroupPopoverNodeItem: View {
 
     @State private var isHovered = false
     @FocusState private var isFocused: Bool
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @AppStorage("clashbar.proxy.group.show_latency_history") private var showLatencyHistory = false
 
+    private static let indicatorWidth: CGFloat = 12
+
     var body: some View {
-        HStack(spacing: T.space6) {
-            Button(action: self.action) {
-                HStack(spacing: T.space6) {
-                    Image(systemName: self.selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(self.selected ? self.nativeAccent : self.nativeSecondaryLabel)
-                        .font(.app(size: T.FontSize.caption)).frame(width: 12).accessibilityHidden(true)
-                    Text(self.title)
-                        .font(.app(size: T.FontSize.callout, weight: self.selected ? .semibold : .regular))
-                        .foregroundStyle(self.nativePrimaryLabel).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if let typeText {
-                        SemanticTag(text: typeText, tint: self.nativeTeal)
+        if let resolvedSelectionText {
+            let chain = self.selectionChainHelpText ?? "\(self.title) → \(resolvedSelectionText)"
+            let details = [self.typeText, self.delayText].compactMap { $0 }.joined(separator: " · ")
+            self.row(height: 46) {
+                Button(action: self.action) {
+                    VStack(alignment: .leading, spacing: T.space2) {
+                        HStack(spacing: T.space6) {
+                            self.selectionIndicator
+                            self.nodeTitle
+                            if let typeText { SemanticTag(text: typeText, tint: self.nativeTeal).fixedSize() }
+                            Spacer(minLength: 0)
+                        }
+                        Text(verbatim: "↳ \(resolvedSelectionText)")
+                            .font(.app(size: T.FontSize.caption, weight: .regular))
+                            .foregroundStyle(self.selected ? self.nativeAccent : self.nativeSecondaryLabel)
+                            .lineLimit(1).truncationMode(.middle)
+                            .padding(.leading, Self.indicatorWidth + T.space6)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                .accessibilityLabel(self.title)
+                .accessibilityValue(L10n.t("ui.groups.selection_and_latency", language: self.language, resolvedSelectionText, self.delayText))
             }
-            .buttonStyle(.plain).focused(self.$isFocused)
-            .accessibilityAddTraits(self.selected ? .isSelected : [])
-            self.delayBadge(samples: self.delaySamples, fallbackText: self.delayText, showsHistory: self.showLatencyHistory)
-                .overlay(alignment: .bottomTrailing) {
-                    LatencyAgeView(sample: self.latestSample, language: self.language)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .offset(y: 12).opacity(self.isHovered || self.isFocused || self.isTesting ? 1 : 0)
-                        .accessibilityHidden(!self.isHovered && !self.isFocused && !self.isTesting)
+            .help(chain + "\n" + details)
+        } else {
+            self.row(height: 40) {
+                Button(action: self.action) {
+                    HStack(spacing: T.space6) {
+                        self.selectionIndicator
+                        self.nodeTitle
+                        Spacer(minLength: 0)
+                        if let typeText { SemanticTag(text: typeText, tint: self.nativeTeal) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 }
+            }
+        }
+    }
+
+    private var selectionIndicator: some View {
+        Image(systemName: self.selected ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(self.selected ? self.nativeAccent : self.nativeSecondaryLabel)
+            .font(.app(size: T.FontSize.caption)).frame(width: Self.indicatorWidth).accessibilityHidden(true)
+    }
+
+    private var nodeTitle: some View {
+        Text(self.title)
+            .font(.app(size: T.FontSize.callout, weight: self.selected ? .semibold : .regular))
+            .foregroundStyle(self.nativePrimaryLabel).lineLimit(1).truncationMode(.middle)
+    }
+
+    private func row(height: CGFloat, @ViewBuilder selection: () -> some View) -> some View {
+        let revealed = self.isHovered || self.isFocused
+        let badge = self.delayBadge(samples: self.delaySamples, fallbackText: self.delayText, showsHistory: self.showLatencyHistory)
+        let age = LatencyAgeView(sample: self.latestSample, language: self.language)
+            .fixedSize(horizontal: true, vertical: false)
+            .offset(y: 12).opacity(revealed || self.isTesting ? 1 : 0)
+            .accessibilityHidden(!revealed && !self.isTesting)
+        return HStack(spacing: T.space6) {
+            selection()
+                .buttonStyle(.plain).focused(self.$isFocused)
+                .accessibilityAddTraits(self.selected ? .isSelected : [])
+            if self.resolvedSelectionText != nil {
+                ZStack(alignment: .bottomTrailing) { badge; age }.fixedSize()
+            } else {
+                badge.overlay(alignment: .bottomTrailing) { age }
+            }
             self.compactAsyncIconButton(symbol: "gauge", label: self.testLatencyLabel, tint: self.nativeTeal,
                                         isLoading: self.isTesting, size: 20, fontSize: T.FontSize.caption,
-                                        isRevealed: self.isHovered || self.isFocused, action: self.onTestLatency)
+                                        isRevealed: revealed || (self.resolvedSelectionText != nil && self.voiceOverEnabled), action: self.onTestLatency)
         }
-        .padding(.horizontal, T.space6).frame(height: 40)
+        .padding(.horizontal, T.space6).frame(height: height)
         .background((self.selected ? self.nativeAccent.opacity(0.10) : self.isHovered ? Color.primary.opacity(0.04) : .clear),
                     in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
         .onHover { self.isHovered = $0 }

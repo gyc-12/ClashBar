@@ -596,6 +596,7 @@
 "ui.proxy_provider.error.url" = "Enter a valid HTTP or HTTPS URL.";
 "ui.proxy_provider.error.interval" = "Use whole seconds: update interval ≥ 0 and health check interval > 0.";
 "ui.groups.options" = "Group options";
+"ui.groups.selection_and_latency" = "Current selection: %@. Latency: %@.";
 "ui.groups.create" = "New group";
 "ui.groups.edit" = "Edit group";
 "ui.groups.name" = "Group name";

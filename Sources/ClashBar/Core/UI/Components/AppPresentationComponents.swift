@@ -148,35 +148,63 @@ struct QuickToggleTile<Icon: View, Accessory: View>: View {
     @ViewBuilder let icon: () -> Icon
     @ViewBuilder let accessory: () -> Accessory
 
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
     var body: some View {
-        VStack(alignment: .leading, spacing: T.space8) {
-            Toggle(isOn: self.isOn) {
-                VStack(alignment: .leading, spacing: T.space8) {
-                    self.icon()
-                    Text(self.title)
-                        .font(.app(size: T.FontSize.callout, weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(T.minimumScale)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch).controlSize(.mini).tint(self.tint)
-            .disabled(self.disabled)
-            .accessibilityLabel(self.title)
-            HStack(spacing: T.space4) {
-                Text(self.state).foregroundStyle(self.isOn.wrappedValue ? self.tint : .secondary)
-                Spacer(minLength: 0)
+        HStack(alignment: .center, spacing: T.space6) {
+            self.icon()
+            VStack(alignment: .leading, spacing: T.space2) {
+                Text(self.title)
+                    .font(.app(size: T.FontSize.callout, weight: .semibold))
+                    .foregroundStyle(self.nativePrimaryLabel)
+                    .lineLimit(1)
+                    .minimumScaleFactor(T.minimumScale)
                 self.accessory()
+                    .font(.app(size: T.FontSize.caption, weight: .medium))
+                    .lineLimit(1)
             }
-            .font(.app(size: T.FontSize.caption, weight: .medium))
-            .lineLimit(1)
-            .frame(height: 16)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            Toggle(self.title, isOn: self.isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .tint(self.tint)
+                .disabled(self.disabled)
+                .accessibilityLabel(self.title)
+                .accessibilityValue(self.state)
+                .fixedSize()
         }
-        .appSectionCard()
+        .padding(.horizontal, T.space8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                AppCardSurface()
+                if self.isOn.wrappedValue {
+                    RoundedRectangle(cornerRadius: T.cardCornerRadius, style: .continuous)
+                        .fill(self.tint.opacity(self.onFillOpacity))
+                }
+            }
+        }
         .overlay {
             RoundedRectangle(cornerRadius: T.cardCornerRadius, style: .continuous)
-                .strokeBorder(self.isOn.wrappedValue ? self.tint.opacity(0.25) : .clear, lineWidth: T.stroke)
+                .strokeBorder(
+                    self.isOn.wrappedValue ? self.tint.opacity(self.onBorderOpacity) : .clear,
+                    lineWidth: T.stroke)
                 .allowsHitTesting(false)
         }
+    }
+
+    private var onFillOpacity: CGFloat {
+        if self.reduceTransparency {
+            return self.colorScheme == .dark ? 0.16 : 0.10
+        }
+        return self.colorScheme == .dark ? 0.10 : 0.055
+    }
+
+    private var onBorderOpacity: CGFloat {
+        self.colorScheme == .dark ? 0.34 : 0.25
     }
 }
 

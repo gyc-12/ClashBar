@@ -87,22 +87,29 @@ final class ClashBarAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    static func shouldSuppressWindow(
+        className: String,
+        isPanel: Bool,
+        hasSheetParent: Bool) -> Bool
+    {
+        guard !isPanel, !hasSheetParent else { return false }
+        let allowedClassFragments = [
+            "StatusBar",
+            "MenuBar",
+            "Popover",
+            "Alert",
+            "_NSFullScreenTransition",
+            "MenuWindow",
+        ]
+        return !allowedClassFragments.contains { className.contains($0) }
+    }
+
     private func suppressWindowIfNeeded(_ window: NSWindow) {
-        if window is NSPanel {
-            return
-        }
-        let className = String(describing: type(of: window))
-        if className.contains("StatusBar") ||
-            className.contains("MenuBar") ||
-            className.contains("Popover") ||
-            className.contains("Alert") ||
-            className.contains("_NSFullScreenTransition")
-        {
-            return
-        }
-        if window.sheetParent != nil {
-            return
-        }
+        let shouldSuppress = Self.shouldSuppressWindow(
+            className: String(describing: type(of: window)),
+            isPanel: window is NSPanel,
+            hasSheetParent: window.sheetParent != nil)
+        guard shouldSuppress else { return }
         window.orderOut(nil)
         window.close()
     }

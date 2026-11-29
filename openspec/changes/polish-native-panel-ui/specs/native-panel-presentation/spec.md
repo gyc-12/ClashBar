@@ -11,6 +11,15 @@ The app SHALL 使用系统界面字体、专用技术等宽字体和统一内嵌
 - **WHEN** 用户将鼠标悬停或键盘聚焦到编辑笔、详情、测速、刷新或更多菜单等紧凑图标按钮上
 - **THEN** 按钮提供完整方形点击热区与圆角变色悬停背景，图标同步高亮；禁用状态不显示误导性悬停高亮
 
+#### Scenario: Open a nested icon menu
+- **WHEN** 用户在代理页打开策略组更多菜单并移向「编辑策略组」子菜单
+- **THEN** 原生菜单在流量、连接和内存轮询刷新期间保持打开，子菜单可以聚焦和选择，关闭后图标按钮不残留错误悬停高亮
+
+#### Scenario: Add a routing rule from a live row
+- **WHEN** 用户右键或按住 Control 点按连接、mihomo 日志或规则行，移入「添加分流规则」子菜单时列表仍在刷新
+- **THEN** 子菜单保持可聚焦，选择操作针对打开菜单时的目标；本地不可编辑时选项禁用，远程目标只显示本地限制提示，无可解析目标时不显示子菜单
+- **AND** 行的普通点击、关闭或编辑按钮、悬停、提示和滚动仍按原方式工作，不弹出空菜单
+
 #### Scenario: Reduce transparency
 - **WHEN** 系统启用减少透明度
 - **THEN** 卡片使用可读的实色背景，文字和选中状态仍清晰
@@ -48,6 +57,14 @@ The app SHALL 在节点页默认以单行紧凑条呈现实时上下行速率、
 ### Requirement: Accessible proxy controls and latency disclosure
 The app SHALL 在节点页以双列磁贴呈现系统代理与 TUN，在系统设置页提供切换配置与终端代理命令入口，保留原有操作边界，并按语义区分延迟与逐步显示次要操作。
 
+#### Scenario: Compact system proxy and TUN cards
+- **WHEN** 用户查看节点页的系统代理与 TUN 双列开关卡片
+- **THEN** 两张卡片使用单排横向布局并保持 44 至 46pt 等高高度，标题单行完整显示，不再常驻「已开启 / 已关闭」文案；系统代理副行仅在应用中或远程作用域时出现，TUN 副行显示应用状态或可独立点击的协议栈菜单
+
+#### Scenario: Toggle card state styling
+- **WHEN** 系统代理或 TUN 处于开启、关闭或正在应用状态
+- **THEN** 开启态显示克制的主题色轻底染与细描边，关闭态保持中性卡片表面，减少透明度时使用可读实色背景；VoiceOver 仍播报准确的开关状态
+
 #### Scenario: Hover or focus a group
 - **WHEN** 用户悬停或通过键盘聚焦策略组操作
 - **THEN** 显示测量时间和测速入口，辅助功能仍可访问测速，行布局不跳动
@@ -59,6 +76,15 @@ The app SHALL 在节点页以双列磁贴呈现系统代理与 TUN，在系统�
 #### Scenario: Open a node menu
 - **WHEN** 用户打开指定宽度的节点菜单
 - **THEN** 内边距计入外部面板尺寸，选中状态、节点名和延迟胶囊位于可见区域内，超长内容可滚动
+
+#### Scenario: Read a nested group's current selection
+- **WHEN** 二级节点菜单中的策略组有可解析的当前选择
+- **THEN** 320pt 菜单内使用 46pt 双行：类型标签紧跟组名，与组名左对齐的副行显示 `↳` 和当前节点，多层选择以 ` › ` 相连；长文本中间截断，悬停可读含起始组的完整链路、类型与延迟
+- **AND** VoiceOver 可读组名、当前选择和延迟，选中态与独立测速操作仍可访问
+
+#### Scenario: Keep unresolved rows compact
+- **WHEN** 菜单项是普通节点、DIRECT / REJECT、空组或没有当前选择的组
+- **THEN** 保留 40pt 单行与右侧类型标签，不显示空副行或推测出的节点
 
 ### Requirement: Consistent editors and diagnostics
 The app SHALL 为编辑与诊断弹窗提供统一标题、滚动表单和固定操作栏，同时保留保存、失败恢复、备份与来源提示。

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 // swiftlint:disable:next type_name
@@ -494,7 +495,7 @@ extension View {
         size: CGFloat = T.compactRowHeight,
         fontSize: CGFloat = T.FontSize.callout,
         hierarchicalSymbol: Bool = false,
-        @ViewBuilder content: @escaping () -> some View) -> some View
+        items: [CompactMenuItem]) -> some View
     {
         CompactIconMenu(
             symbol: symbol,
@@ -503,9 +504,13 @@ extension View {
             size: size,
             fontSize: fontSize,
             hierarchicalSymbol: hierarchicalSymbol,
-            menuContent: content)
+            items: items)
             .accessibilityLabel(label)
             .help(label)
+    }
+
+    func nativeContextMenu(_ itemsProvider: @escaping @MainActor () -> [CompactMenuItem]) -> some View {
+        self.overlay { NativeContextMenuOverlay(itemsProvider: itemsProvider) }
     }
 
     func compactAsyncIconButton(
@@ -734,46 +739,313 @@ struct CompactAsyncIconButton: View {
     }
 }
 
-struct CompactIconMenu<MenuContent: View>: View {
+enum CompactMenuRole: Equatable {
+    case standard
+    case destructive
+}
+
+enum CompactMenuItem {
+    struct Action {
+        let title: String
+        let role: CompactMenuRole
+        let isDisabled: Bool
+        var symbol: String?
+        var toolTip: String?
+        let handler: @MainActor () -> Void
+    }
+
+    struct Toggle {
+        let title: String
+        let isOn: Bool
+        let isDisabled: Bool
+        let handler: @MainActor (Bool) -> Void
+    }
+
+    struct Submenu {
+        let title: String
+        let isDisabled: Bool
+        let items: [CompactMenuItem]
+    }
+
+    case action(Action)
+    case toggle(Toggle)
+    case submenu(Submenu)
+    case info(String)
+    case separator
+
+    static func action(
+        _ title: String,
+        role: CompactMenuRole = .standard,
+        isDisabled: Bool = false,
+        handler: @escaping @MainActor () -> Void) -> Self
+    {
+        .action(Action(title: title, role: role, isDisabled: isDisabled, handler: handler))
+    }
+
+    static func action(
+        _ title: String,
+        role: CompactMenuRole = .standard,
+        isDisabled: Bool = false,
+        symbol: String? = nil,
+        toolTip: String? = nil,
+        handler: @escaping @MainActor () -> Void) -> Self
+    {
+        .action(Action(
+            title: title,
+            role: role,
+            isDisabled: isDisabled,
+            symbol: symbol,
+            toolTip: toolTip,
+            handler: handler))
+    }
+
+    static func toggle(
+        _ title: String,
+        isOn: Bool,
+        isDisabled: Bool = false,
+        handler: @escaping @MainActor (Bool) -> Void) -> Self
+    {
+        .toggle(Toggle(title: title, isOn: isOn, isDisabled: isDisabled, handler: handler))
+    }
+
+    static func submenu(
+        _ title: String,
+        isDisabled: Bool = false,
+        items: [CompactMenuItem]) -> Self
+    {
+        .submenu(Submenu(title: title, isDisabled: isDisabled, items: items))
+    }
+}
+
+extension CompactMenuItem.Action {
+    init(title: String, role: CompactMenuRole, isDisabled: Bool, handler: @escaping @MainActor () -> Void) {
+        self.init(title: title, role: role, isDisabled: isDisabled, symbol: nil, toolTip: nil, handler: handler)
+    }
+}
+
+@MainActor
+private final class CompactMenuActionDispatcher: NSObject {
+    private var handlers: [@MainActor () -> Void] = []
+
+    func register(_ handler: @escaping @MainActor () -> Void) -> Int {
+        self.handlers.append(handler)
+        return self.handlers.count - 1
+    }
+
+    @objc func performAction(_ sender: NSMenuItem) {
+        guard self.handlers.indices.contains(sender.tag) else { return }
+        self.handlers[sender.tag]()
+    }
+}
+
+@MainActor
+final class CompactMenu {
+    let menu: NSMenu
+    private let dispatcher: CompactMenuActionDispatcher
+
+    init(items: [CompactMenuItem]) {
+        let dispatcher = CompactMenuActionDispatcher()
+        self.dispatcher = dispatcher
+        self.menu = Self.makeMenu(items: items, dispatcher: dispatcher)
+    }
+
+    func performAction(at index: Int) {
+        guard self.menu.items.indices.contains(index) else { return }
+        Self.performAction(for: self.menu.items[index])
+    }
+
+    static func performAction(for item: NSMenuItem) {
+        guard item.isEnabled,
+              let action = item.action,
+              let target = item.target as? NSObject
+        else {
+            return
+        }
+        _ = target.perform(action, with: item)
+    }
+
+    @discardableResult
+    func popUp(below anchor: NSView) -> Bool {
+        guard anchor.window != nil else { return false }
+        return self.menu.popUp(
+            positioning: nil,
+            at: Self.popupOrigin(for: anchor.bounds, isFlipped: anchor.isFlipped),
+            in: anchor)
+    }
+
+    static func popupOrigin(for bounds: NSRect, isFlipped: Bool) -> NSPoint {
+        if isFlipped {
+            return NSPoint(x: bounds.minX, y: bounds.maxY + T.space4)
+        }
+        return NSPoint(x: bounds.minX, y: bounds.minY - T.space4)
+    }
+
+    private static func makeMenu(
+        items: [CompactMenuItem],
+        dispatcher: CompactMenuActionDispatcher) -> NSMenu
+    {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for item in items {
+            switch item {
+            case let .action(action):
+                let menuItem = NSMenuItem(
+                    title: action.title,
+                    action: #selector(CompactMenuActionDispatcher.performAction(_:)),
+                    keyEquivalent: "")
+                menuItem.target = dispatcher
+                menuItem.tag = dispatcher.register(action.handler)
+                menuItem.isEnabled = !action.isDisabled
+                if let symbol = action.symbol {
+                    menuItem.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+                }
+                menuItem.toolTip = action.toolTip
+                if action.role == .destructive, !action.isDisabled {
+                    menuItem.attributedTitle = NSAttributedString(
+                        string: action.title,
+                        attributes: [.foregroundColor: NSColor.systemRed])
+                }
+                menu.addItem(menuItem)
+            case let .toggle(toggle):
+                let menuItem = NSMenuItem(
+                    title: toggle.title,
+                    action: #selector(CompactMenuActionDispatcher.performAction(_:)),
+                    keyEquivalent: "")
+                menuItem.target = dispatcher
+                menuItem.state = toggle.isOn ? .on : .off
+                menuItem.isEnabled = !toggle.isDisabled
+                menuItem.tag = dispatcher.register { [handler = toggle.handler, isOn = toggle.isOn] in
+                    handler(!isOn)
+                }
+                menu.addItem(menuItem)
+            case let .submenu(submenu):
+                let menuItem = NSMenuItem(title: submenu.title, action: nil, keyEquivalent: "")
+                menuItem.submenu = Self.makeMenu(items: submenu.items, dispatcher: dispatcher)
+                menuItem.isEnabled = !submenu.isDisabled
+                menu.addItem(menuItem)
+            case let .info(title):
+                let menuItem = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                menuItem.isEnabled = false
+                menu.addItem(menuItem)
+            case .separator:
+                if let last = menu.items.last, !last.isSeparatorItem {
+                    menu.addItem(.separator())
+                }
+            }
+        }
+        if let last = menu.items.last, last.isSeparatorItem { menu.removeItem(last) }
+        return menu
+    }
+}
+
+private struct NativeContextMenuOverlay: NSViewRepresentable {
+    let itemsProvider: @MainActor () -> [CompactMenuItem]
+
+    func makeNSView(context: Context) -> NativeContextMenuView {
+        let view = NativeContextMenuView()
+        view.itemsProvider = self.itemsProvider
+        return view
+    }
+
+    func updateNSView(_ view: NativeContextMenuView, context: Context) {
+        view.itemsProvider = self.itemsProvider
+    }
+}
+
+final class NativeContextMenuView: NSView {
+    fileprivate var itemsProvider: @MainActor () -> [CompactMenuItem] = { [] }
+
+    static func isContextClick(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags) -> Bool {
+        type == .rightMouseDown || (type == .leftMouseDown && modifiers.contains(.control))
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let event = self.window?.currentEvent,
+              Self.isContextClick(event.type, modifiers: event.modifierFlags) else { return nil }
+        return super.hitTest(point)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        self.presentMenu(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard Self.isContextClick(event.type, modifiers: event.modifierFlags) else {
+            super.mouseDown(with: event)
+            return
+        }
+        self.presentMenu(with: event)
+    }
+
+    private func presentMenu(with event: NSEvent) {
+        let compactMenu = CompactMenu(items: self.itemsProvider())
+        guard compactMenu.menu.numberOfItems > 0 else { return }
+        withExtendedLifetime(compactMenu) {
+            NSMenu.popUpContextMenu(compactMenu.menu, with: event, for: self)
+        }
+    }
+}
+
+private final class CompactMenuAnchorBox {
+    weak var view: NSView?
+}
+
+private struct CompactMenuAnchorView: NSViewRepresentable {
+    let box: CompactMenuAnchorBox
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        self.box.view = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        self.box.view = nsView
+    }
+}
+
+struct CompactIconMenu: View {
     let symbol: String
     let tint: Color
     let baseTint: Color
     let size: CGFloat
     let fontSize: CGFloat
     let hierarchicalSymbol: Bool
-    @ViewBuilder let menuContent: () -> MenuContent
+    let items: [CompactMenuItem]
 
     @State private var hovered = false
+    @State private var anchorBox = CompactMenuAnchorBox()
+    @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        let highlighted = self.isEnabled && self.hovered
+        let highlighted = self.isEnabled && (self.hovered || self.focused)
 
-        ZStack {
+        Button(action: self.presentMenu) {
             Image(systemName: self.symbol)
                 .font(.app(size: self.fontSize, weight: .semibold))
                 .foregroundStyle(highlighted ? self.tint : self.baseTint)
                 .symbolRenderingMode(self.hierarchicalSymbol ? .hierarchical : .monochrome)
                 .frame(width: self.size, height: self.size)
-                .background(highlighted ? self.tint.opacity(0.12) : .clear,
-                            in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-
-            Menu {
-                self.menuContent()
-            } label: {
-                Text(" ")
-                    .frame(width: self.size, height: self.size)
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .frame(width: self.size, height: self.size)
+                .background(
+                    highlighted ? self.tint.opacity(0.12) : .clear,
+                    in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
         }
+        .buttonStyle(.plain)
+        .focused(self.$focused)
         .frame(width: self.size, height: self.size)
         .contentShape(RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
         .onHover { self.hovered = $0 }
+        .background(CompactMenuAnchorView(box: self.anchorBox).allowsHitTesting(false))
         .animation(self.reduceMotion ? nil : .easeOut(duration: 0.12), value: highlighted)
+    }
+
+    private func presentMenu() {
+        guard self.isEnabled, let anchor = self.anchorBox.view else { return }
+        let menu = CompactMenu(items: self.items)
+        defer { self.hovered = false }
+        _ = menu.popUp(below: anchor)
     }
 }
