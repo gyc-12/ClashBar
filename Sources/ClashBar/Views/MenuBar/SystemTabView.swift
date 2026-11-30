@@ -22,6 +22,8 @@ struct SystemTabView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @AppStorage("clashbar.proxy.traffic.show_chart") private var showTrafficChart: Bool = false
     @State private var isExceptionsExpanded = false
+    @State var isSecondaryPortsExpanded = false
+    @FocusState var focusedPort: ProxyPortKind?
     @State private var copiedProxyCommandTarget: ProxyCommandCopyTarget?
     @State private var proxyCommandCopyResetTask: Task<Void, Never>?
     @State private var testURLDraft = ""
@@ -271,29 +273,6 @@ struct SystemTabView: TranslatingView {
         }
     }
 
-    func settingsPortFieldRow(_ title: String, symbol: String, text: Binding<String>) -> some View {
-        HStack(spacing: T.space8) {
-            self.settingsRowLabel(symbol: symbol, title: title)
-                .layoutPriority(1)
-
-            Spacer(minLength: 0)
-
-            TextField(self.tr("ui.placeholder.port"), text: text)
-                .textFieldStyle(.roundedBorder)
-                .font(.appMono(size: T.FontSize.callout))
-                .foregroundStyle(nativePrimaryLabel)
-                .multilineTextAlignment(.trailing)
-                .frame(width: self.settingsPortFieldWidth, alignment: .trailing)
-                .onChange(of: text.wrappedValue) { _ in
-                    self.appViewModel.scheduleProxyPortsAutoSaveIfNeeded()
-                }
-                .onSubmit {
-                    Task { await self.appViewModel.applyProxyPorts(autoSaved: true) }
-                }
-        }
-        .padding(.vertical, T.space4)
-    }
-
     func systemProxyExceptionBinding(id: EditableSystemProxyException.ID) -> Binding<String> {
         Binding(
             get: {
@@ -381,7 +360,7 @@ struct SystemTabView: TranslatingView {
 
     var settingsPortFieldWidth: CGFloat {
         let contentWidth = T.contentWidth - T.cardPadding * 2
-        return min(108, max(92, contentWidth * 0.30))
+        return min(108, max(96, contentWidth * 0.30))
     }
 
     var maintenanceActionEnabled: Bool {
@@ -441,13 +420,6 @@ struct SystemTabView: TranslatingView {
 
     var body: some View {
         let isRemote = self.appViewModel.isRemoteTarget
-        let proxyPortFields: [(titleKey: String, symbol: String, text: Binding<String>)] = [
-            ("ui.settings.port.port", "network", $appViewModel.settingsPort),
-            ("ui.settings.port.socks", "wave.3.right", self.$appViewModel.settingsSocksPort),
-            ("ui.settings.port.mixed", "arrow.triangle.merge", self.$appViewModel.settingsMixedPort),
-            ("ui.settings.port.redir", "arrowshape.turn.up.right", self.$appViewModel.settingsRedirPort),
-            ("ui.settings.port.tproxy", "shield.lefthalf.filled", self.$appViewModel.settingsTProxyPort),
-        ]
         let localOnlyItems: [(id: String, title: String, symbol: String, isOn: Binding<Bool>)] = [
             (
                 "launch-at-login",
@@ -664,22 +636,7 @@ struct SystemTabView: TranslatingView {
             }
             .appSectionCard()
 
-            VStack(spacing: 0) {
-                self.settingsCardHeader(
-                    self.tr("ui.section.proxy_ports"),
-                    symbol: "point.3.connected.trianglepath.dotted")
-
-                VStack(alignment: .leading, spacing: T.space4) {
-                    ForEach(proxyPortFields, id: \.titleKey) { item in
-                        self.settingsPortFieldRow(
-                            self.tr(item.titleKey),
-                            symbol: item.symbol,
-                            text: item.text)
-                    }
-                }
-                .menuRowPadding(vertical: T.space4)
-            }
-            .appSectionCard()
+            self.proxyPortsCard
 
             VStack(spacing: 0) {
                 self.settingsCardHeader(

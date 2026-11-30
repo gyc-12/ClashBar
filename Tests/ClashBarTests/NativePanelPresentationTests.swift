@@ -6,6 +6,89 @@ import Testing
 @testable import ClashBar
 
 struct NativePanelPresentationTests {
+    private func ports(mixed: String = "7890", http: String = "0", socks: String = "0",
+                       redir: String = "0", tproxy: String = "0") -> ProxyPortsPresentation {
+        ProxyPortsPresentation(fields: [.init(key: "mixed-port", value: mixed), .init(key: "port", value: http),
+                                       .init(key: "socks-port", value: socks), .init(key: "redir-port", value: redir),
+                                       .init(key: "tproxy-port", value: tproxy)])
+    }
+
+    @Test func mixedListenerSharesOnlyHTTPAndSOCKS() {
+        let presentation = self.ports()
+        #expect(presentation.visiblePorts(expanded: false, focused: nil) == [.mixed])
+        #expect(presentation.visiblePorts(expanded: true, focused: nil) == [.mixed, .http, .socks, .redir, .tproxy])
+        for kind in [ProxyPortKind.http, .socks] {
+            #expect(presentation.placeholder(for: kind, language: .zhHans) == "共用 7890")
+            #expect(presentation.placeholder(for: kind, language: .en) == "Uses 7890")
+        }
+        for kind in [ProxyPortKind.mixed, .redir, .tproxy] {
+            #expect(presentation.placeholder(for: kind, language: .zhHans) == "未启用")
+            #expect(presentation.placeholder(for: kind, language: .en) == "Off")
+        }
+        #expect(presentation.disclosureSummary(focused: nil, language: .zhHans) == "HTTP / SOCKS 共用 7890")
+        #expect(presentation.disclosureSummary(focused: nil, language: .en) == "HTTP & SOCKS use 7890")
+    }
+
+    @Test func independentListenersStayVisibleAndSummariesExcludeThem() {
+        let http = self.ports(http: " 7891 ")
+        #expect(http.visiblePorts(expanded: false, focused: nil) == [.mixed, .http])
+        #expect(http.disclosureSummary(focused: nil, language: .zhHans) == "SOCKS 共用 7890")
+        let socks = self.ports(socks: "65535", redir: "1")
+        #expect(socks.visiblePorts(expanded: false, focused: nil) == [.mixed, .socks, .redir])
+        #expect(socks.disclosureSummary(focused: nil, language: .en) == "HTTP uses 7890")
+        let both = self.ports(http: "80", socks: "1080")
+        #expect(both.disclosureSummary(focused: nil, language: .zhHans) == "2 个未启用")
+        let all = self.ports(http: "80", socks: "1080", redir: "1", tproxy: "65535")
+        #expect(all.visiblePorts(expanded: false, focused: nil) == [.mixed, .http, .socks, .redir, .tproxy])
+        #expect(all.disclosureSummary(focused: nil, language: .en) == nil)
+    }
+
+    @Test func disabledAndInvalidMixedPortsNeverSuggestSharing() {
+        for mixed in ["0", "", "  ", "-1", "65536", "draft"] {
+            let presentation = self.ports(mixed: mixed)
+            #expect(presentation.mixedPort == nil)
+            #expect(presentation.placeholder(for: .http, language: .zhHans) == "未启用")
+            #expect(presentation.placeholder(for: .socks, language: .en) == "Off")
+            #expect(presentation.disclosureSummary(focused: nil, language: .en) == "4 off")
+        }
+    }
+
+    @Test func clearingFocusedPortKeepsItsRowAndDoesNotReorderExpandedFields() {
+        let cleared = self.ports(http: ProxyPortsPresentation.storedText(""))
+        #expect(cleared.visiblePorts(expanded: false, focused: .http) == [.mixed, .http])
+        #expect(cleared.disclosureSummary(focused: .http, language: .en) == "SOCKS uses 7890")
+        #expect(cleared.visiblePorts(expanded: false, focused: nil) == [.mixed])
+        let draft = self.ports(http: "invalid", tproxy: "65536")
+        #expect(draft.visiblePorts(expanded: false, focused: nil) == [.mixed, .http, .tproxy])
+        #expect(cleared.visiblePorts(expanded: true, focused: .http) == draft.visiblePorts(expanded: true, focused: nil))
+    }
+
+    @MainActor
+    @Test func portEditorRoundTripsNativeZeroWithoutWeakeningPatchValidation() throws {
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+        for blank in ["", " \t\n"] {
+            model.settingsPort = ProxyPortsPresentation.storedText(blank)
+            #expect(model.settingsPort == "0")
+            #expect(ProxyPortsPresentation.displayText(model.settingsPort) == "")
+            let patch = try #require(model.validatedPortPatchBody(fields: model.proxyPortFields,
+                errorMessageKey: "app.settings.error.port_range", skipEmptyValues: false))
+            guard case .int(0) = patch["port"] else {
+                Issue.record("Clearing the HTTP field must emit an integer zero")
+                return
+            }
+        }
+        #expect(ProxyPortsPresentation.displayText(" 0\n") == "")
+        for draft in [" 007 ", "1x", "65536"] {
+            #expect(ProxyPortsPresentation.displayText(draft) == draft)
+            #expect(ProxyPortsPresentation.storedText(draft) == draft)
+        }
+        model.settingsPort = ProxyPortsPresentation.storedText("65536")
+        #expect(model.validatedPortPatchBody(fields: model.proxyPortFields,
+            errorMessageKey: "app.settings.error.port_range", skipEmptyValues: false) == nil)
+    }
+
     @Test func trafficInterpolationNeverInventsPeaksOrNegativeTraffic() {
         let fixtures: [[Int64]] = [
             [0, 0, 0, 0], [0, 1_000_000, 0, 1, 0], [1, 2, 3, 4], [4, 3, 2, 1],

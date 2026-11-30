@@ -86,6 +86,22 @@ The app SHALL 在节点页以双列磁贴呈现系统代理与 TUN，在系统�
 - **WHEN** 菜单项是普通节点、DIRECT / REJECT、空组或没有当前选择的组
 - **THEN** 保留 40pt 单行与右侧类型标签，不显示空副行或推测出的节点
 
+### Requirement: Proxy port disclosure
+The app SHALL 在设置页区分 HTTP / SOCKS5 共用的混合端口、独立 HTTP / SOCKS 端口与独立监听的透明代理端口，保留原生端口保存语义。
+
+#### Scenario: Inspect the default mixed listener
+- **WHEN** 仅混合端口设为 7890
+- **THEN** 默认只展示带 HTTP、SOCKS5 共用标签的混合端口行，折叠栏说明两种协议共用 7890；展开后 HTTP / SOCKS 提示「共用 7890」，透明代理分隔说明下的 Redir / TProxy 均提示「未启用」
+
+#### Scenario: Edit independent listeners
+- **WHEN** 独立端口值在 1…65535 内或该输入框正在编辑
+- **THEN** 折叠时仍显示该行；展开时次级行始终按 HTTP、SOCKS、Redir、TProxy 排列，所有次级端口启用时不显示折叠栏
+- **AND** 折叠摘要只点名被收起且共用混合端口的协议；若没有此类协议，则显示收起的未启用数量
+
+#### Scenario: Clear a listener
+- **WHEN** 用户清空输入框或关闭混合端口
+- **THEN** 空白输入回写为原生 `0`，不因清空而报端口非法；显示时 `0` 为空，混合关闭后不再提示共用；自动保存和回车提交沿用已有校验与写入入口
+
 ### Requirement: Consistent editors and diagnostics
 The app SHALL 为编辑与诊断弹窗提供统一标题、滚动表单和固定操作栏，同时保留保存、失败恢复、备份与来源提示。
 

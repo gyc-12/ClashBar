@@ -107,3 +107,19 @@ TUN 协议栈菜单保持 10pt 等宽文本与小箭头、独立点击热区、�
 | `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
 
 另在隐藏的 `NSHostingView` 中使用进程内 AppKit 事件队列核对真实窗口的命中路径：右键、Control + 左键命中覆盖层，普通左键和鼠标移动不命中。没有启动打包 App 或在用户会话中手动跟踪弹出菜单，未启动或操作 mihomo 核心。
+
+## Proxy port disclosure
+
+2026-11-30，设置页端口卡片改为混合端口置顶，HTTP / SOCKS 与透明监听分开呈现。只适配输入框与展示，不改变原生 PATCH、自动保存防抖或回车提交。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，0 个编译警告 |
+| `swift test --filter NativePanelPresentationTests` | 25 项通过，含双语键与格式参数匹配、5 项新增端口测试；覆盖共用双方或仅一方、仅透明端口隐藏、无可折叠行、焦点行与草稿、边界值、清空后的实际 PATCH 整数 `0` 与非法值拒绝 |
+| `swift test` | 23 个套件共 114 项：99 项执行通过，15 项按环境跳过，0 失败 |
+| `CLASHBAR_TEST_RENDER_DIR=.build/ui-preview-ports swift test --filter NativePanelVisualTests` | 2 项执行通过，输出 164 张 PNG；其中本次核对 3 种端口场景 × 2 种语言 × 2 种外观，共 12 张 |
+| `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
+
+预览目录：`.build/ui-preview-ports/`。`scrolled-system-{zh-Hans,en}-{light,dark}.png` 默认仅显示混合端口；`scrolled-system-http-…` 同时显示独立 HTTP 7891，摘要仅提示 SOCKS 共用 7890；`scrolled-system-expanded-…` 中两个共用提示、透明代理说明、两个未启用提示以及下方维护操作均完整可见。
+
+预览使用隔离夹具和假核心，未启动或操作用户核心。减少透明度沿用已存在的实色卡片背景；未切换用户系统外观设置或手动调用 VoiceOver。

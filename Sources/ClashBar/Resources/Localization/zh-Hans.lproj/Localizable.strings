@@ -147,7 +147,7 @@
 "ui.placeholder.filter_connection" = "过滤域名、IP...";
 "ui.placeholder.filter_rule" = "搜索目标、类型、策略...";
 "ui.placeholder.search_logs" = "搜索日志...";
-"ui.placeholder.port" = "0";
+"ui.placeholder.port" = "未启用";
 "ui.placeholder.system_proxy_exception" = "主机、域名、CIDR 或 <local>";
 
 "ui.network.filter.transport" = "网络类型过滤";
@@ -180,6 +180,14 @@
 "ui.settings.port.mixed" = "混合端口";
 "ui.settings.port.redir" = "重定向端口";
 "ui.settings.port.tproxy" = "TProxy 端口";
+"ui.settings.port.shared" = "共用";
+"ui.settings.port.secondary" = "独立与透明端口";
+"ui.settings.port.transparent" = "透明代理（独立监听，不受混合端口覆盖）";
+"ui.settings.port.uses" = "共用 %@";
+"ui.settings.port.both_shared" = "HTTP / SOCKS 共用 %@";
+"ui.settings.port.http_shared" = "HTTP 共用 %@";
+"ui.settings.port.socks_shared" = "SOCKS 共用 %@";
+"ui.settings.port.off_count" = "%d 个未启用";
 "ui.settings.system_proxy_exceptions_hint" = "这些条目会写入 macOS 的代理绕过域名列表，并在系统代理重新应用时继续保留。";
 "ui.settings.system_proxy_exceptions_empty" = "暂无绕过规则。";
 "ui.settings.ssid_strategy.current_ssid.none" = "未连接 Wi-Fi";

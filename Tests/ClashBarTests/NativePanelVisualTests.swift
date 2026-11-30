@@ -76,8 +76,19 @@ struct NativePanelVisualTests {
                 model.activeMenuTab = .system
                 let systemLayout = PopoverLayoutModel(maxPanelHeight: 640, preferredPanelHeight: 640)
                 try self.render(MenuBarRootView(), model: model, size: CGSize(width: MenuBarLayoutTokens.panelWidth, height: 640),
-                                scheme: scheme, layout: systemLayout, scrollOffset: 420,
+                                scheme: scheme, layout: systemLayout, scrollOffset: .greatestFiniteMagnitude,
                                 path: directory.appendingPathComponent("scrolled-system-\(suffix)"))
+                let expandedSystem = ScrollView {
+                    SystemTabView(isSecondaryPortsExpanded: true).padding(MenuBarLayoutTokens.panelInset)
+                }
+                try self.render(expandedSystem, model: model, size: CGSize(width: MenuBarLayoutTokens.panelWidth, height: 520),
+                                scheme: scheme, scrollOffset: .greatestFiniteMagnitude,
+                                path: directory.appendingPathComponent("scrolled-system-expanded-\(suffix)"))
+                model.settingsPort = "7891"
+                try self.render(MenuBarRootView(), model: model, size: CGSize(width: MenuBarLayoutTokens.panelWidth, height: 640),
+                                scheme: scheme, layout: systemLayout, scrollOffset: .greatestFiniteMagnitude,
+                                path: directory.appendingPathComponent("scrolled-system-http-\(suffix)"))
+                model.settingsPort = "0"
                 model.activeMenuTab = .proxy
                 model.defaults.set(true, forKey: "clashbar.proxy.traffic.show_chart")
                 let chartLayout = PopoverLayoutModel(maxPanelHeight: 640, preferredPanelHeight: 640)
@@ -188,8 +199,8 @@ struct NativePanelVisualTests {
         model.isSystemProxyEnabled = true
         model.systemProxyHelperInstalled = true
         model.systemProxyHelperProcessRunning = true
-        model.settingsPort = "7890"
-        model.settingsSocksPort = "7891"
+        model.settingsPort = "0"
+        model.settingsSocksPort = "0"
         model.settingsMixedPort = "7890"
         let service = NativeProxyProviderService()
         let source = try service.read(configURL: environment.config, data: Data("""

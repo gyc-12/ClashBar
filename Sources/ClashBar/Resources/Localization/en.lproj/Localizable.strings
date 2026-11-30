@@ -145,7 +145,7 @@
 "ui.placeholder.filter_connection" = "Filter domain, IP...";
 "ui.placeholder.filter_rule" = "Filter target, type, policy...";
 "ui.placeholder.search_logs" = "Search logs...";
-"ui.placeholder.port" = "0";
+"ui.placeholder.port" = "Off";
 "ui.placeholder.system_proxy_exception" = "Host, domain, CIDR, or <local>";
 
 "ui.network.filter.transport" = "Transport Filter";
@@ -178,6 +178,14 @@
 "ui.settings.port.mixed" = "Mixed Port";
 "ui.settings.port.redir" = "Redir Port";
 "ui.settings.port.tproxy" = "TProxy Port";
+"ui.settings.port.shared" = "Shared";
+"ui.settings.port.secondary" = "Independent & Transparent Ports";
+"ui.settings.port.transparent" = "Transparent proxy (independent of mixed port)";
+"ui.settings.port.uses" = "Uses %@";
+"ui.settings.port.both_shared" = "HTTP & SOCKS use %@";
+"ui.settings.port.http_shared" = "HTTP uses %@";
+"ui.settings.port.socks_shared" = "SOCKS uses %@";
+"ui.settings.port.off_count" = "%d off";
 "ui.settings.system_proxy_exceptions_hint" = "These entries are written to macOS proxy bypass domains and preserved when system proxy is re-applied.";
 "ui.settings.system_proxy_exceptions_empty" = "No bypass rules yet.";
 "ui.settings.ssid_strategy.current_ssid.none" = "No Wi-Fi Connected";
