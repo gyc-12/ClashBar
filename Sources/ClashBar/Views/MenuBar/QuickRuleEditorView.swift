@@ -14,6 +14,7 @@ struct QuickRuleEditorView: TranslatingView {
     @State private var saved = false
     @State private var savedWhileRunning = false
     @State private var backupURL: URL?
+    @FocusState private var isTargetFocused: Bool
 
     init(context: QuickRuleEditorContext) {
         self.context = context
@@ -54,7 +55,9 @@ struct QuickRuleEditorView: TranslatingView {
                     }
                     self.field(self.tr("ui.quick_rule.target")) {
                         TextField(self.tr("ui.quick_rule.target_placeholder"), text: self.$target)
-                            .textFieldStyle(.roundedBorder).font(.appMono(size: MenuBarLayoutTokens.FontSize.callout))
+                            .textFieldStyle(.roundedBorder)
+                            .font(.appMono(size: MenuBarLayoutTokens.FontSize.callout))
+                            .focused(self.$isTargetFocused)
                     }
                     self.field(self.tr("ui.quick_rule.type")) {
                         Picker(self.tr("ui.quick_rule.type"), selection: self.$type) {
@@ -119,6 +122,11 @@ struct QuickRuleEditorView: TranslatingView {
             }
         }
         .interactiveDismissDisabled(self.appViewModel.isQuickRuleSaving)
+        .onAppear {
+            if self.target.isEmpty {
+                self.isTargetFocused = true
+            }
+        }
         .onChange(of: self.target) { text in
             guard let target = QuickRuleTarget.parse(text) else { return }
             if target.type.isIP || self.type.isIP { self.type = target.type }

@@ -15,6 +15,7 @@ struct NativeGroupEditorView: TranslatingView {
     @State private var confirmDelete = false
     @State private var saving = false
     @State private var error: String?
+    @FocusState private var isNameFocused: Bool
 
     init(context: GroupEditorContext) {
         self.context = context
@@ -124,7 +125,9 @@ struct NativeGroupEditorView: TranslatingView {
                         SheetField(title: tr("ui.groups.name")) {
                             TextField(tr("ui.groups.name_placeholder"), text: $name)
                                 .labelsHidden().textFieldStyle(.roundedBorder)
+                                .focused($isNameFocused)
                         }
+                        .onAppear { isNameFocused = true }
                     }
                     Picker(tr("ui.groups.type"), selection: $groupType) {
                         ForEach(typeChoices, id: \.self) { Text(verbatim: $0).tag($0) }

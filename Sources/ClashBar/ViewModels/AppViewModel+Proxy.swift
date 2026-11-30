@@ -410,19 +410,24 @@ extension AppViewModel {
     }
 
     func copyConnectionHost(_ host: String) {
-        self.copyAndLog(host, message: tr("log.connection.copy_host", host))
+        self.copyAndLog(host, message: tr("log.connection.copy_host", host), bannerDetail: host)
     }
 
     func copyConnectionID(_ id: String) {
-        self.copyAndLog(id, message: tr("log.connection.copy_id", id))
+        self.copyAndLog(id, message: tr("log.connection.copy_id", id), bannerDetail: id)
     }
 
     func copyLogMessage(_ log: AppErrorLogEntry) {
-        self.copyAndLog(log.message, message: tr("log.logs.copied_message"))
+        self.copyAndLog(log.message, message: tr("log.logs.copied_message"), bannerDetail: tr("ui.action.copy_log_message"))
     }
 
     func copyLogEntry(_ log: AppErrorLogEntry) {
-        self.copyAndLog(self.formattedLogEntry(log), message: tr("log.logs.copied_entry"))
+        self.copyAndLog(self.formattedLogEntry(log), message: tr("log.logs.copied_entry"), bannerDetail: tr("ui.action.copy_log_entry"))
+    }
+
+    func copySubscriptionURL(_ urlString: String) {
+        self.copyTextToPasteboard(urlString)
+        self.presentCopiedBanner(tr("ui.banner.copied.subscription_url"))
     }
 
     func copyTextToPasteboard(_ text: String) {
@@ -436,9 +441,20 @@ extension AppViewModel {
         return "[\(ValueFormatter.dateTime(log.timestamp))] [\(source)] [\(log.level.uppercased())] \(log.message)"
     }
 
-    private func copyAndLog(_ text: String, message: String) {
+    private func presentCopiedBanner(_ detail: String) {
+        self.statusItemBanner = StatusItemBanner(
+            symbolName: "doc.on.doc",
+            title: tr("ui.banner.copied.title"),
+            primaryDetail: detail,
+            secondaryDetail: nil)
+    }
+
+    private func copyAndLog(_ text: String, message: String, bannerDetail: String? = nil) {
         self.copyTextToPasteboard(text)
         appendLog(level: "info", message: message)
+        if let bannerDetail {
+            self.presentCopiedBanner(bannerDetail)
+        }
     }
 }
 
@@ -473,12 +489,17 @@ extension AppViewModel {
 
     func copyAllLogs() {
         self.flushPendingMihomoLogsIfNeeded()
-        let content = errorLogs
+        self.copyLogs(errorLogs, filtered: false)
+    }
+
+    func copyLogs(_ entries: [AppErrorLogEntry], filtered: Bool) {
+        let content = entries
             .map(self.formattedLogEntry)
             .joined(separator: "\n")
 
         self.copyTextToPasteboard(content)
-        appendLog(level: "info", message: tr("log.logs.copied_all", errorLogs.count))
+        appendLog(level: "info", message: tr("log.logs.copied_all", entries.count))
+        self.presentCopiedBanner(tr("ui.banner.copied.logs", entries.count))
     }
 
     private func runConnectionMutation(actionName: String, operation: @escaping () async throws -> Void) async {

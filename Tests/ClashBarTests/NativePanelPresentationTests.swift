@@ -704,4 +704,51 @@ struct NativePanelPresentationTests {
         #expect(!state.isExpanded("PROXY", isFiltering: false))
         #expect(state.isExpanded("DIRECT", isFiltering: false))
     }
+
+    @MainActor
+    @Test func copyActionsPresentUnifiedBannerAndCopyFilteredLogSubset() throws {
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+
+        model.copyConnectionHost("example.com")
+        #expect(model.statusItemBanner?.title == model.tr("ui.banner.copied.title"))
+        #expect(model.statusItemBanner?.primaryDetail == "example.com")
+
+        model.copySubscriptionURL("https://example.com/sub.yaml")
+        #expect(model.statusItemBanner?.primaryDetail == model.tr("ui.banner.copied.subscription_url"))
+
+        let filteredEntry = AppErrorLogEntry(source: .mihomo, level: "ERROR", message: "only filtered entry")
+        model.copyLogs([filteredEntry], filtered: true)
+        #expect(model.statusItemBanner?.primaryDetail == model.tr("ui.banner.copied.logs", 1))
+    }
+
+    @MainActor
+    @Test func systemProxyExceptionsDraftTracksUnsavedChanges() throws {
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+
+        #expect(!model.hasPendingSystemProxyExceptionsChanges)
+        model.systemProxyNewException = "corp.internal"
+        model.addSystemProxyExceptionDraft()
+        #expect(model.hasPendingSystemProxyExceptionsChanges)
+    }
+
+    @MainActor
+    @Test func remoteMachineManagerSheetFitsStandardModalDimensions() throws {
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+        let view = RemoteMachineManagerView(
+            store: model.remoteMachineStore,
+            localControllerDisplay: "127.0.0.1:9090",
+            onSwitchTarget: { _ in })
+            .environmentObject(model)
+        let host = NSHostingView(rootView: view)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        #expect(abs(host.fittingSize.width - MenuBarLayoutTokens.Sheet.width) < 0.5)
+        #expect(abs(host.fittingSize.height - 520) < 0.5)
+    }
 }

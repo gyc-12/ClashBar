@@ -125,6 +125,7 @@ struct ConnectionsTabView: TranslatingView {
 
     var connectionsControlCard: some View {
         let totalSource = self.viewModel.pausedTotalCount ?? self.connectionsStore.connections.count
+        let displayedTotal = min(totalSource, 120)
         return self.tabControlCard {
             HStack(spacing: T.space6) {
                 self.connectionsFilterMenu
@@ -132,13 +133,12 @@ struct ConnectionsTabView: TranslatingView {
 
                 Spacer(minLength: 0)
 
-                if self.viewModel.isPaused {
-                    SemanticTag(text: self.tr("ui.action.paused"), tint: self.nativeWarning, monospaced: false)
-                }
-
                 self.fractionSummaryBadge(
                     current: self.viewModel.visibleConnections.count,
-                    total: min(totalSource, 120))
+                    total: displayedTotal)
+                    .help(totalSource > 120
+                        ? self.tr("ui.connections.limit_hint", totalSource)
+                        : self.tr("ui.traffic.connections", totalSource))
 
                 self.compactIconButton(
                     symbol: self.viewModel.isPaused ? "play.fill" : "pause.fill",
@@ -161,11 +161,36 @@ struct ConnectionsTabView: TranslatingView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
+            if self.viewModel.isPaused {
+                self.pausedBanner {
+                    self.viewModel.togglePause(currentConnections: self.connectionsStore.connections)
+                }
+            }
+
             self.filterTextField(
                 self.tr("ui.placeholder.filter_connection"),
                 text: self.$viewModel.filterText,
                 focus: self.$isSearchFocused)
         }
+    }
+
+    private func pausedBanner(onResume: @escaping () -> Void) -> some View {
+        HStack(spacing: T.space6) {
+            Image(systemName: "pause.circle.fill")
+                .font(.app(size: T.FontSize.caption, weight: .semibold))
+                .foregroundStyle(self.nativeWarning)
+            Text(self.tr("ui.action.paused_banner"))
+                .font(.app(size: T.FontSize.caption, weight: .medium))
+                .foregroundStyle(self.nativeSecondaryLabel)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button(self.tr("ui.action.resume"), action: onResume)
+                .buttonStyle(.link)
+                .font(.app(size: T.FontSize.caption, weight: .semibold))
+        }
+        .padding(.horizontal, T.space8)
+        .padding(.vertical, T.space4)
+        .background(self.nativeWarning.opacity(0.09), in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
     }
 
     private var connectionsMenuItems: [CompactMenuItem] {

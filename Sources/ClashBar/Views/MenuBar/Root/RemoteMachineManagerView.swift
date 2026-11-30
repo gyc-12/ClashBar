@@ -15,19 +15,9 @@ private enum EditorMode: Hashable {
     }
 }
 
-private let panelHeight: CGFloat = 500
-private let contentPadding: CGFloat = T.space8 * 2
-private let headerBottomPadding: CGFloat = T.space6 * 2
-private let rowSpacing: CGFloat = T.space8
-private let rowContentSpacing: CGFloat = 12
-private let rowPadding: CGFloat = 10
-private let rowCornerRadius: CGFloat = T.panelCornerRadius
-private let rowIconSize: CGFloat = T.rowHeight
-private let rowActionSize: CGFloat = 26
-private let editorSpacing: CGFloat = 20
-private let formSpacing: CGFloat = T.space8 * 2
-private let fieldSpacing: CGFloat = T.space6
-private let portFieldWidth: CGFloat = 100
+private let sheetHeight: CGFloat = 520
+private let rowActionSize: CGFloat = 24
+private let portFieldWidth: CGFloat = 96
 
 struct RemoteMachineManagerView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
@@ -38,6 +28,7 @@ struct RemoteMachineManagerView: TranslatingView {
     @Environment(\.dismiss) private var dismiss
 
     @State private var editorMode: EditorMode?
+    @State private var pendingDeleteMachine: RemoteMachine?
     @State private var isHoveringLocalRow = false
 
     private var headerTitle: String {
@@ -48,92 +39,96 @@ struct RemoteMachineManagerView: TranslatingView {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: T.space6) {
-                Label(self.headerTitle, systemImage: "network")
-                    .font(.app(size: T.FontSize.title3, weight: .semibold))
-                    .foregroundStyle(self.nativePrimaryLabel)
-
-                Spacer()
-
-                Button {
-                    if self.editorMode != nil {
-                        self.editorMode = nil
-                    } else {
-                        self.dismiss()
-                    }
-                } label: {
-                    Image(systemName: self.editorMode != nil ? "chevron.left.circle.fill" : "xmark.circle.fill")
-                        .font(.app(size: T.FontSize.title3, weight: .semibold))
-                        .foregroundStyle(self.nativeTertiaryLabel)
-                        .contentShape(Circle())
+        ModalSheetContainer(
+            title: self.headerTitle,
+            subtitle: self.editorMode == nil ? self.localControllerDisplay : nil,
+            symbol: "network",
+            width: T.Sheet.width,
+            height: sheetHeight,
+            backLabel: self.tr("ui.machine.manage"),
+            onBack: self.editorMode == nil ? nil : { self.editorMode = nil })
+        {
+            if let mode = self.editorMode {
+                RemoteMachineEditorView(store: self.store, mode: mode) {
+                    self.editorMode = nil
                 }
-                .buttonStyle(.plain)
-                .help(self.editorMode != nil ? self.tr("ui.action.cancel") : self.tr("ui.action.close"))
+            } else {
+                self.machineList
             }
-            .padding([.horizontal, .top], contentPadding)
-            .padding(.bottom, headerBottomPadding)
-
-            ZStack(alignment: .topLeading) {
-                if let mode = self.editorMode {
-                    RemoteMachineEditorView(store: self.store, mode: mode) {
-                        self.editorMode = nil
+        } footer: {
+            HStack(spacing: T.space8) {
+                if self.editorMode == nil {
+                    Button {
+                        self.editorMode = .add
+                    } label: {
+                        Label(self.tr("ui.machine.add"), systemImage: "plus")
                     }
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .move(edge: .trailing).combined(with: .opacity)))
+                    .appBorderedButtonStyle(prominent: true)
+                    Spacer()
+                    Button(self.tr("ui.action.close")) { self.dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .appBorderedButtonStyle()
                 } else {
-                    self.machineList
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .leading).combined(with: .opacity),
-                            removal: .move(edge: .leading).combined(with: .opacity)))
+                    Button(self.tr("ui.action.cancel")) { self.editorMode = nil }
+                        .keyboardShortcut(.cancelAction)
+                        .appBorderedButtonStyle()
+                    Spacer()
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(self.nativeControlFill)
-        .frame(width: T.panelWidth, height: panelHeight)
-        .animation(
-            .spring(response: T.AnimationDuration.standard, dampingFraction: 1),
-            value: self.editorMode)
         .onAppear { self.store.startPeriodicConnectivityChecks() }
         .onDisappear { self.store.stopPeriodicConnectivityChecks() }
+        .alert(
+            self.tr("ui.machine.delete_confirm_title"),
+            isPresented: Binding(
+                get: { self.pendingDeleteMachine != nil },
+                set: { if !$0 { self.pendingDeleteMachine = nil } }),
+            presenting: self.pendingDeleteMachine)
+        { machine in
+            Button(self.tr("ui.action.cancel"), role: .cancel) {
+                self.pendingDeleteMachine = nil
+            }
+            Button(self.tr("ui.action.delete"), role: .destructive) {
+                self.store.removeMachine(id: machine.id)
+                self.pendingDeleteMachine = nil
+            }
+        } message: { machine in
+            Text(self.tr("ui.machine.delete_confirm_message", machine.name))
+        }
     }
 
     private var machineList: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: rowSpacing) {
-                    self.localMachineRow
+        VStack(alignment: .leading, spacing: T.space12) {
+            VStack(alignment: .leading, spacing: T.space6) {
+                AppSectionHeader(self.tr("ui.machine.local_label"), symbol: "desktopcomputer")
+                self.localMachineRow
+            }
+            .appSectionCard(padding: T.space10)
 
-                    ForEach(self.store.machines) { machine in
-                        RemoteMachineRowView(
-                            machine: machine,
-                            store: self.store,
-                            onEdit: { self.editorMode = .edit(machine) },
-                            editAccessibilityLabel: self.tr("ui.machine.edit"),
-                            deleteAccessibilityLabel: self.tr("ui.action.delete"),
-                            onSwitchTarget: self.onSwitchTarget,
-                            dismiss: self.dismiss)
+            VStack(alignment: .leading, spacing: T.space6) {
+                AppSectionHeader(
+                    self.tr("ui.machine.remote_label"),
+                    symbol: "network",
+                    count: "\(self.store.machines.count)")
+                if self.store.machines.isEmpty {
+                    SheetNote(text: self.tr("ui.machine.empty"))
+                } else {
+                    VStack(spacing: T.space4) {
+                        ForEach(self.store.machines) { machine in
+                            RemoteMachineRowView(
+                                machine: machine,
+                                store: self.store,
+                                onEdit: { self.editorMode = .edit(machine) },
+                                onRequestDelete: { self.pendingDeleteMachine = machine },
+                                editAccessibilityLabel: self.tr("ui.machine.edit"),
+                                deleteAccessibilityLabel: self.tr("ui.action.delete"),
+                                onSwitchTarget: self.onSwitchTarget,
+                                dismiss: self.dismiss)
+                        }
                     }
                 }
-                .padding(.horizontal, contentPadding)
-                .padding(.bottom, contentPadding)
             }
-            .scrollIndicators(.hidden)
-
-            Button {
-                self.editorMode = .add
-            } label: {
-                Label(self.tr("ui.machine.add"), systemImage: "plus")
-                    .font(.app(size: T.FontSize.body, weight: .medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, T.space8)
-            }
-            .appBorderedButtonStyle(prominent: true)
-            .controlSize(.large)
-            .padding(.horizontal, contentPadding)
-            .padding(.bottom, contentPadding)
+            .appSectionCard(padding: T.space10)
         }
     }
 
@@ -145,19 +140,16 @@ struct RemoteMachineManagerView: TranslatingView {
             self.onSwitchTarget(.local)
             self.dismiss()
         } label: {
-            HStack(spacing: rowContentSpacing) {
-                Image(systemName: "desktopcomputer")
-                    .font(.app(size: T.FontSize.body, weight: .semibold))
-                    .foregroundStyle(self.nativeAccent.opacity(T.Opacity.solid))
-                    .frame(width: rowIconSize)
+            HStack(spacing: T.space8) {
+                IconBadge(symbol: "desktopcomputer", tint: self.nativeAccent, size: 26)
 
-                VStack(alignment: .leading, spacing: T.space4) {
+                VStack(alignment: .leading, spacing: T.space2) {
                     Text(self.tr("ui.machine.local"))
                         .font(.app(size: T.FontSize.body, weight: .semibold))
                         .foregroundStyle(self.nativePrimaryLabel)
 
                     Text(self.localControllerDisplay)
-                        .font(.app(size: T.FontSize.caption, weight: .regular))
+                        .font(.appMono(size: T.FontSize.caption))
                         .foregroundStyle(self.nativeSecondaryLabel)
                 }
 
@@ -168,10 +160,10 @@ struct RemoteMachineManagerView: TranslatingView {
                         .foregroundStyle(self.nativePositive.opacity(T.Opacity.solid))
                 }
             }
-            .padding(rowPadding)
+            .padding(T.space8)
             .background(
                 self.nativeRowFill(active: isActive, hovered: self.isHoveringLocalRow && !isActive),
-                in: .rect(cornerRadius: rowCornerRadius))
+                in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -187,6 +179,7 @@ private struct RemoteMachineRowView: View {
     let machine: RemoteMachine
     @ObservedObject var store: RemoteMachineStore
     let onEdit: () -> Void
+    let onRequestDelete: () -> Void
     let editAccessibilityLabel: String
     let deleteAccessibilityLabel: String
     let onSwitchTarget: (MachineTarget) -> Void
@@ -205,23 +198,23 @@ private struct RemoteMachineRowView: View {
                 self.onSwitchTarget(.remote(self.machine))
                 self.dismiss()
             } label: {
-                HStack(spacing: rowContentSpacing) {
-                    Image(systemName: "network")
-                        .font(.app(size: T.FontSize.body, weight: .semibold))
-                        .foregroundStyle(self.machineStatusTint(status))
-                        .frame(width: rowIconSize)
+                HStack(spacing: T.space8) {
+                    IconBadge(symbol: "network", tint: self.machineStatusTint(status), size: 26)
 
-                    VStack(alignment: .leading, spacing: T.space4) {
+                    VStack(alignment: .leading, spacing: T.space2) {
                         Text(self.machine.name)
                             .font(.app(size: T.FontSize.body, weight: .semibold))
                             .foregroundStyle(self.nativePrimaryLabel)
+                            .lineLimit(1)
 
                         HStack(spacing: T.space4) {
                             self.statusDot(status)
 
                             Text(self.machine.displayAddress)
-                                .font(.app(size: T.FontSize.caption, weight: .regular))
+                                .font(.appMono(size: T.FontSize.caption))
                                 .foregroundStyle(self.nativeSecondaryLabel)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                         }
                     }
 
@@ -233,7 +226,7 @@ private struct RemoteMachineRowView: View {
             .buttonStyle(.plain)
             .disabled(!isSwitchEnabled)
 
-            HStack(spacing: T.space6) {
+            HStack(spacing: T.space4) {
                 if isActive {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundStyle(self.nativePositive.opacity(T.Opacity.solid))
@@ -257,14 +250,14 @@ private struct RemoteMachineRowView: View {
                     size: rowActionSize,
                     fontSize: T.FontSize.callout)
                 {
-                    self.store.removeMachine(id: self.machine.id)
+                    self.onRequestDelete()
                 }
             }
         }
-        .padding(rowPadding)
+        .padding(T.space8)
         .background(
             self.nativeRowFill(active: isActive, hovered: self.isHoveringRow && !isActive),
-            in: .rect(cornerRadius: rowCornerRadius))
+            in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
         .contentShape(Rectangle())
         .onHover { hovering in
             withAnimation(.easeOut(duration: T.AnimationDuration.quick)) {
@@ -297,6 +290,8 @@ private struct RemoteMachineEditorView: TranslatingView {
     @State private var port: String = "9090"
     @State private var secret: String = ""
     @State private var useHTTPS = false
+    @State private var testStatus: MachineConnectionStatus?
+    @State private var testTask: Task<Void, Never>?
 
     @FocusState private var isNameFocused: Bool
 
@@ -306,60 +301,115 @@ private struct RemoteMachineEditorView: TranslatingView {
             (Int(self.port) ?? 0) > 0 && (Int(self.port) ?? 0) <= 65535
     }
 
+    private var canTestConnection: Bool {
+        !self.host.trimmingCharacters(in: .whitespaces).isEmpty &&
+            (Int(self.port) ?? 0) > 0 && (Int(self.port) ?? 0) <= 65535 &&
+            self.testStatus != .checking
+    }
+
+    private var draftMachine: RemoteMachine {
+        let trimmedName = self.name.trimmingCharacters(in: .whitespaces)
+        let trimmedHost = self.host.trimmingCharacters(in: .whitespaces)
+        let portValue = Int(self.port) ?? 9090
+        let trimmedSecret = self.secret.trimmingCharacters(in: .whitespaces)
+
+        return RemoteMachine(
+            id: self.mode.machine?.id ?? UUID(),
+            name: trimmedName.isEmpty ? trimmedHost : trimmedName,
+            host: trimmedHost,
+            port: portValue,
+            secret: trimmedSecret.isEmpty ? nil : trimmedSecret,
+            useHTTPS: self.useHTTPS)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: editorSpacing) {
+        VStack(alignment: .leading, spacing: T.space12) {
             VStack(alignment: .leading, spacing: T.space4) {
-                Text(self.name.trimmingCharacters(in: .whitespaces).isEmpty ? self.tr("ui.machine.field.name") : self
-                    .name)
+                Text(self.name.trimmingCharacters(in: .whitespaces).isEmpty ? self.tr("ui.machine.field.name") : self.name)
                     .font(.app(size: T.FontSize.body, weight: .semibold))
                     .foregroundStyle(self.nativePrimaryLabel)
 
                 Text(self.connectionPreview)
-                    .font(.app(size: T.FontSize.caption, weight: .regular))
+                    .font(.appMono(size: T.FontSize.caption))
                     .foregroundStyle(self.nativeSecondaryLabel)
             }
-            .padding(.bottom, T.space8)
+            .appSectionCard(padding: T.space12)
 
-            VStack(alignment: .leading, spacing: formSpacing) {
-                self.nameField
-
-                HStack(spacing: formSpacing) {
-                    self.inputField(title: self.tr("ui.machine.field.host"), text: self.$host, isSecure: false)
-
-                    self.inputField(title: self.tr("ui.machine.field.port"), text: self.$port, isSecure: false)
-                        .frame(maxWidth: portFieldWidth)
+            VStack(alignment: .leading, spacing: T.space12) {
+                SheetField(title: self.tr("ui.machine.field.name")) {
+                    TextField(self.tr("ui.machine.field.name"), text: self.$name)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .focused(self.$isNameFocused)
                 }
 
-                self.inputField(title: self.tr("ui.machine.field.secret"), text: self.$secret, isSecure: true)
+                HStack(alignment: .top, spacing: T.space10) {
+                    SheetField(title: self.tr("ui.machine.field.host")) {
+                        TextField("192.168.1.2", text: self.$host)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .font(.appMono(size: T.FontSize.callout))
+                    }
+
+                    SheetField(title: self.tr("ui.machine.field.port")) {
+                        TextField("9090", text: self.$port)
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .font(.appMono(size: T.FontSize.callout))
+                    }
+                    .frame(width: portFieldWidth)
+                }
+
+                SheetField(title: self.tr("ui.machine.field.secret")) {
+                    SecureField("", text: self.$secret)
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .font(.appMono(size: T.FontSize.callout))
+                }
 
                 HStack {
                     Text("HTTPS")
                         .font(.app(size: T.FontSize.body, weight: .medium))
-                        .foregroundStyle(self.nativeSecondaryLabel)
+                        .foregroundStyle(self.nativePrimaryLabel)
 
                     Spacer()
 
-                    Toggle("", isOn: self.$useHTTPS)
+                    Toggle("HTTPS", isOn: self.$useHTTPS)
                         .labelsHidden()
                         .toggleStyle(.switch)
-                        .controlSize(.regular)
+                        .controlSize(.small)
                 }
             }
+            .appSectionCard(padding: T.space12)
 
-            Spacer()
-
-            Button(action: self.save) {
-                Text(self.tr("ui.machine.save"))
-                    .font(.app(size: T.FontSize.body, weight: .medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, T.space8)
+            if let testStatus {
+                self.testFeedbackNote(testStatus)
             }
-            .appBorderedButtonStyle(prominent: true)
-            .controlSize(.large)
-            .disabled(!self.isFormValid)
+
+            HStack(spacing: T.space8) {
+                Button {
+                    self.runConnectionTest()
+                } label: {
+                    HStack(spacing: T.space4) {
+                        if testStatus == .checking {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "antenna.radiowaves.left.and.right")
+                        }
+                        Text(self.tr("ui.machine.test_connection"))
+                    }
+                }
+                .appBorderedButtonStyle()
+                .disabled(!self.canTestConnection)
+
+                Spacer()
+
+                Button(self.tr("ui.machine.save"), action: self.save)
+                    .keyboardShortcut(.defaultAction)
+                    .appBorderedButtonStyle(prominent: true)
+                    .disabled(!self.isFormValid)
+            }
         }
-        .padding(.horizontal, contentPadding)
-        .padding(.bottom, contentPadding)
         .onAppear {
             if let machine = self.mode.machine {
                 self.name = machine.name
@@ -371,38 +421,36 @@ private struct RemoteMachineEditorView: TranslatingView {
                 self.isNameFocused = true
             }
         }
-    }
-
-    private var nameField: some View {
-        VStack(alignment: .leading, spacing: fieldSpacing) {
-            Text(self.tr("ui.machine.field.name"))
-                .font(.app(size: T.FontSize.body, weight: .medium))
-                .foregroundStyle(self.nativeSecondaryLabel)
-
-            TextField("", text: self.$name)
-                .textFieldStyle(.roundedBorder)
-                .controlSize(.large)
-                .font(.app(size: T.FontSize.body, weight: .regular))
-                .focused(self.$isNameFocused)
+        .onChange(of: self.host) { _ in self.testStatus = nil }
+        .onChange(of: self.port) { _ in self.testStatus = nil }
+        .onChange(of: self.secret) { _ in self.testStatus = nil }
+        .onChange(of: self.useHTTPS) { _ in self.testStatus = nil }
+        .onDisappear {
+            self.testTask?.cancel()
+            self.testTask = nil
         }
     }
 
-    private func inputField(title: String, text: Binding<String>, isSecure: Bool) -> some View {
-        VStack(alignment: .leading, spacing: fieldSpacing) {
-            Text(title)
-                .font(.app(size: T.FontSize.body, weight: .medium))
-                .foregroundStyle(self.nativeSecondaryLabel)
-
-            Group {
-                if isSecure {
-                    SecureField("", text: text)
-                } else {
-                    TextField("", text: text)
-                }
-            }
-            .textFieldStyle(.roundedBorder)
-            .controlSize(.large)
-            .font(.app(size: T.FontSize.body, weight: .regular))
+    @ViewBuilder
+    private func testFeedbackNote(_ status: MachineConnectionStatus) -> some View {
+        switch status {
+        case .checking:
+            SheetNote(text: self.tr("ui.machine.testing"), tint: self.nativeInfo, symbol: "network")
+                .appSectionCard(padding: T.space10)
+        case let .connected(version):
+            SheetNote(
+                text: self.tr("ui.machine.test_success", version),
+                tint: self.nativePositive,
+                symbol: "checkmark.circle.fill")
+                .appSectionCard(padding: T.space10)
+        case let .failed(reason):
+            SheetNote(
+                text: self.tr("ui.machine.test_failed", reason),
+                tint: self.nativeCritical,
+                symbol: "exclamationmark.triangle.fill")
+                .appSectionCard(padding: T.space10)
+        case .unknown:
+            EmptyView()
         }
     }
 
@@ -413,26 +461,24 @@ private struct RemoteMachineEditorView: TranslatingView {
         return self.tr("ui.machine.preview", scheme, resolvedHost, resolvedPort)
     }
 
+    private func runConnectionTest() {
+        self.testTask?.cancel()
+        self.testStatus = .checking
+        let candidate = self.draftMachine
+        self.testTask = Task { @MainActor in
+            let result = await self.store.testConnection(to: candidate)
+            guard !Task.isCancelled else { return }
+            self.testStatus = result
+        }
+    }
+
     private func save() {
-        let trimmedName = self.name.trimmingCharacters(in: .whitespaces)
-        let trimmedHost = self.host.trimmingCharacters(in: .whitespaces)
-        let portValue = Int(self.port) ?? 9090
-        let trimmedSecret = self.secret.trimmingCharacters(in: .whitespaces)
-
-        let machine = RemoteMachine(
-            id: self.mode.machine?.id ?? UUID(),
-            name: trimmedName,
-            host: trimmedHost,
-            port: portValue,
-            secret: trimmedSecret.isEmpty ? nil : trimmedSecret,
-            useHTTPS: self.useHTTPS)
-
+        let machine = self.draftMachine
         if self.mode.machine != nil {
             self.store.updateMachine(machine)
         } else {
             self.store.addMachine(machine)
         }
-
         self.onComplete()
     }
 }

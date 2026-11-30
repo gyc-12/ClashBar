@@ -140,6 +140,7 @@ struct SystemTabView: TranslatingView {
                 } else {
                     AttachedPopoverMenu(
                         width: ConfigSwitcherMenu.width,
+                        opensOnHover: false,
                         onWillPresent: { self.appViewModel.refreshRemoteConfigMenuStates() })
                     { _ in
                         HStack(spacing: T.space2) {
@@ -230,7 +231,7 @@ struct SystemTabView: TranslatingView {
             self.settingsRowLabel(symbol: symbol, title: title)
                 .layoutPriority(1)
             Spacer(minLength: 0)
-            AttachedPopoverMenu(width: popoverWidth ?? resolvedControlWidth) { _ in
+            AttachedPopoverMenu(width: popoverWidth ?? resolvedControlWidth, opensOnHover: false) { _ in
                 HStack(spacing: T.space2) {
                     Text(valueText)
                         .foregroundStyle(nativeSecondaryLabel)
@@ -532,7 +533,13 @@ struct SystemTabView: TranslatingView {
                             title: systemProxyExceptionsTitle)
                             .layoutPriority(1)
                         Spacer(minLength: 0)
-                        HStack(spacing: T.space2) {
+                        HStack(spacing: T.space4) {
+                            if self.appViewModel.hasPendingSystemProxyExceptionsChanges {
+                                SemanticTag(
+                                    text: self.tr("ui.settings.unsaved"),
+                                    tint: self.nativeWarning,
+                                    monospaced: false)
+                            }
                             let count = self.appViewModel.systemProxyExceptions.count
                             if count > 0 {
                                 Text("\(count)")
@@ -606,9 +613,9 @@ struct SystemTabView: TranslatingView {
                             Label(self.tr("ui.action.save_exceptions"), systemImage: "checkmark.circle")
                                 .frame(maxWidth: .infinity, alignment: .center)
                         }
-                        .appBorderedButtonStyle()
+                        .appBorderedButtonStyle(prominent: self.appViewModel.hasPendingSystemProxyExceptionsChanges)
                         .controlSize(.small)
-                        .disabled(self.isSystemProxyExceptionsSyncing)
+                        .disabled(self.isSystemProxyExceptionsSyncing || !self.appViewModel.hasPendingSystemProxyExceptionsChanges)
                     }
                 }
                 .menuRowPadding(vertical: T.space4)

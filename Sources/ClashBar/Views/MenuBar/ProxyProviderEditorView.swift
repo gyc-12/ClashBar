@@ -17,6 +17,7 @@ struct ProxyProviderEditorView: TranslatingView {
     @State private var error: String?
     @State private var fallback: NativeProxyProviderService.Fallback?
     @State private var needsFallback = false
+    @FocusState private var isNameFocused: Bool
 
     init(context: ProxyProviderEditorContext) {
         self.context = context
@@ -82,7 +83,12 @@ struct ProxyProviderEditorView: TranslatingView {
             VStack(alignment: .leading, spacing: 12) {
                 if context.operation == .add || context.operation == .edit {
                     VStack(alignment: .leading, spacing: 12) {
-                        field("ui.proxy_provider.name", text: $name)
+                        SheetField(title: tr("ui.proxy_provider.name")) {
+                            TextField(tr("ui.proxy_provider.name"), text: $name)
+                                .labelsHidden().textFieldStyle(.roundedBorder)
+                                .font(.app(size: MenuBarLayoutTokens.FontSize.body))
+                                .focused($isNameFocused)
+                        }
                         if isHTTPSubscription {
                             field("ui.proxy_provider.url", text: $url, prompt: "https://…", monospaced: true)
                         }
@@ -154,6 +160,11 @@ struct ProxyProviderEditorView: TranslatingView {
             }
         }
         .interactiveDismissDisabled(saving)
+        .onAppear {
+            if context.operation == .add {
+                isNameFocused = true
+            }
+        }
     }
 
     private func note(_ key: String) -> some View { SheetNote(text: tr(key)) }

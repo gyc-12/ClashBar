@@ -8,6 +8,7 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
     let width: CGFloat?
     let maxHeight: CGFloat?
     let expandAnchor: Bool
+    let opensOnHover: Bool
     let allowsKeyFocus: Bool
     let embedsScrollView: Bool
     let onWillPresent: (() -> Void)?
@@ -24,6 +25,7 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
         width: CGFloat? = nil,
         maxHeight: CGFloat? = nil,
         expandAnchor: Bool = true,
+        opensOnHover: Bool = true,
         allowsKeyFocus: Bool = false,
         embedsScrollView: Bool = true,
         onWillPresent: (() -> Void)? = nil,
@@ -33,6 +35,7 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
         self.width = width
         self.maxHeight = maxHeight
         self.expandAnchor = expandAnchor
+        self.opensOnHover = opensOnHover
         self.allowsKeyFocus = allowsKeyFocus
         self.embedsScrollView = embedsScrollView
         self.onWillPresent = onWillPresent
@@ -47,6 +50,7 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
         .buttonStyle(.plain)
         .onHover { hovering in
             self.isAnchorHovered = hovering
+            guard self.opensOnHover else { return }
 
             if hovering, !self.suppressAutoOpen {
                 if self.shouldBuildPopoverContent {
@@ -80,6 +84,7 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
                 suppressAutoOpen: self.$suppressAutoOpen,
                 width: self.width,
                 maxHeight: self.maxHeight,
+                opensOnHover: self.opensOnHover,
                 allowsKeyFocus: self.allowsKeyFocus,
                 onVisibilityChanged: { visible in
                     self.shouldBuildPopoverContent = visible
@@ -125,9 +130,15 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
     private func activateAnchor() {
         self.popoverOpenTask?.cancel()
         self.popoverOpenTask = nil
-        self.requestOpen()
+        if !self.opensOnHover, self.shouldBuildPopoverContent {
+            self.dismissPopover()
+            return
+        }
         self.suppressAutoOpen = false
-        self.isAnchorHovered = true
+        self.requestOpen()
+        if self.opensOnHover {
+            self.isAnchorHovered = true
+        }
     }
 
     private func dismissPopover() {
@@ -135,7 +146,7 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
         self.popoverOpenTask = nil
         self.shouldBuildPopoverContent = false
         self.isPopoverRequested = false
-        self.suppressAutoOpen = true
+        self.suppressAutoOpen = self.opensOnHover
         self.isAnchorHovered = false
     }
 }
@@ -318,6 +329,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
     @Binding var suppressAutoOpen: Bool
     let width: CGFloat?
     let maxHeight: CGFloat?
+    let opensOnHover: Bool
     let allowsKeyFocus: Bool
     let onVisibilityChanged: ((Bool) -> Void)?
     let content: Content
@@ -327,6 +339,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             anchorHovered: self.$anchorHovered,
             popoverRequested: self.$popoverRequested,
             suppressAutoOpen: self.$suppressAutoOpen,
+            opensOnHover: self.opensOnHover,
             allowsKeyFocus: self.allowsKeyFocus,
             onVisibilityChanged: self.onVisibilityChanged,
             content: self.content)
@@ -342,6 +355,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
         context.coordinator.suppressAutoOpen = self.$suppressAutoOpen
         context.coordinator.width = self.width
         context.coordinator.maxHeight = self.maxHeight
+        context.coordinator.opensOnHover = self.opensOnHover
         context.coordinator.panel.allowsKeyFocus = self.allowsKeyFocus
         context.coordinator.onVisibilityChanged = self.onVisibilityChanged
         context.coordinator.hostingController.rootView = self.content
@@ -359,6 +373,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
         var suppressAutoOpen: Binding<Bool>
         var width: CGFloat?
         var maxHeight: CGFloat?
+        var opensOnHover: Bool
         var onVisibilityChanged: ((Bool) -> Void)?
 
         let panel: SideAttachedMenuPanel
@@ -380,6 +395,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             anchorHovered: Binding<Bool>,
             popoverRequested: Binding<Bool>,
             suppressAutoOpen: Binding<Bool>,
+            opensOnHover: Bool,
             allowsKeyFocus: Bool,
             onVisibilityChanged: ((Bool) -> Void)?,
             content: Content)
@@ -387,6 +403,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             self.anchorHovered = anchorHovered
             self.popoverRequested = popoverRequested
             self.suppressAutoOpen = suppressAutoOpen
+            self.opensOnHover = opensOnHover
             self.onVisibilityChanged = onVisibilityChanged
             // 注意：这里的 Content 是一个新的 SwiftUI 根视图，不会继承调用方的环境
             // （@EnvironmentObject / 自定义 EnvironmentValues 均不可见）。popover 内容里
@@ -430,7 +447,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
                 return
             }
 
-            if self.suppressAutoOpen.wrappedValue {
+            if self.suppressAutoOpen.wrappedValue || !self.opensOnHover {
                 self.closeNow()
             } else {
                 self.evaluateAndCloseIfNeeded()
@@ -480,6 +497,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
         }
 
         private func evaluateAndCloseIfNeeded() {
+            guard self.opensOnHover else { return }
             guard self.panel.isVisible else {
                 self.cancelPendingClose()
                 self.stopLocalMouseMonitor()
@@ -565,11 +583,29 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
 
         private func startLocalMouseMonitorIfNeeded() {
             guard self.localMouseMonitor == nil else { return }
-            self.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
-                matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged])
-            { [weak self] event in
-                self?.evaluateAndCloseIfNeeded()
-                return event
+            if self.opensOnHover {
+                self.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+                    matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged])
+                { [weak self] event in
+                    self?.evaluateAndCloseIfNeeded()
+                    return event
+                }
+            } else {
+                self.localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+                    matching: [.leftMouseDown, .rightMouseDown])
+                { [weak self] event in
+                    guard let self, self.panel.isVisible, !NativeContextMenuView.isTrackingContextMenu else {
+                        return event
+                    }
+                    let mouse = NSEvent.mouseLocation
+                    if let rects = self.activityRects(),
+                       !rects.panel.contains(mouse),
+                       !rects.trigger.contains(mouse)
+                    {
+                        self.deactivateAndClose()
+                    }
+                    return event
+                }
             }
         }
 

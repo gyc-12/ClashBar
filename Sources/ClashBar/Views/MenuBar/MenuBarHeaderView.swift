@@ -59,19 +59,21 @@ struct MenuBarHeaderView: TranslatingView {
                         }
                     }
 
-                    HStack(spacing: T.space6) {
+                    HStack(spacing: T.space4) {
                         self.headerConnectionControl
                         self.headerControllerWebUIButton
-                        Button {
-                            Task { await self.appViewModel.openBrowserQuickRule() }
-                        } label: {
-                            Image(systemName: "globe")
-                                .font(.app(size: T.FontSize.caption, weight: .semibold))
+                        self.compactAsyncIconButton(
+                            symbol: "globe",
+                            label: self.tr(self.appViewModel.isRemoteTarget ? "ui.quick_rule.local_only" : "ui.quick_rule.browser"),
+                            tint: self.nativeInfo.opacity(T.Opacity.solid),
+                            baseTint: self.nativeSecondaryLabel,
+                            size: 18,
+                            fontSize: T.FontSize.caption)
+                        {
+                            await self.appViewModel.openBrowserQuickRule()
                         }
-                        .buttonStyle(.plain)
-                        .help(self.tr(self.appViewModel.isRemoteTarget ? "ui.quick_rule.local_only" : "ui.quick_rule.browser"))
-                        .accessibilityLabel(self.tr("ui.quick_rule.browser"))
                         .disabled(!self.appViewModel.canEditQuickRules)
+                        .opacity(self.appViewModel.canEditQuickRules ? 1 : 0.45)
                         if self.appViewModel.isExternalControllerWildcardIPv4 {
                             self.headerControllerWarningIcon
                         }
@@ -141,6 +143,7 @@ struct MenuBarHeaderView: TranslatingView {
     var headerConnectionControl: some View {
         AttachedPopoverMenu(
             expandAnchor: false,
+            opensOnHover: false,
             onWillPresent: {
                 self.remoteMachineStore.checkAllConnectivity()
             },
@@ -236,16 +239,16 @@ struct MenuBarHeaderView: TranslatingView {
     }
 
     var headerControllerWebUIButton: some View {
-        Button {
+        self.compactIconButton(
+            symbol: "safari",
+            label: self.tr("ui.action.open_webui"),
+            tint: self.nativeInfo.opacity(T.Opacity.solid),
+            baseTint: self.nativeSecondaryLabel,
+            size: 18,
+            fontSize: T.FontSize.caption)
+        {
             self.appViewModel.openControllerWebUI()
-        } label: {
-            Image(systemName: "safari")
-                .font(.app(size: T.FontSize.caption, weight: .semibold))
-                .foregroundStyle(self.nativeSecondaryLabel)
         }
-        .buttonStyle(.plain)
-        .help(self.tr("ui.action.open_webui"))
-        .accessibilityLabel(self.tr("ui.action.open_webui"))
         .disabled(self.isSwitchingMachine)
         .opacity(self.isSwitchingMachine ? 0.6 : 1)
     }

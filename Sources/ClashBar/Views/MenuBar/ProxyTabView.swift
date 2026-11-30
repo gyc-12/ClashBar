@@ -27,6 +27,7 @@ struct ProxyTrafficOverviewSection: TranslatingView {
     @EnvironmentObject var trafficStore: TrafficStore
     @EnvironmentObject var connectionsStore: ConnectionsStore
     @AppStorage("clashbar.proxy.traffic.show_chart") var showTrafficChart: Bool = false
+    @State private var isHoveringConnections = false
 
     var body: some View {
         if !self.appViewModel.isRuntimeRunning {
@@ -44,9 +45,23 @@ struct ProxyTrafficOverviewSection: TranslatingView {
                                           label: self.tr("ui.traffic.upload"))
                     Spacer(minLength: 0)
                     HStack(spacing: T.space6) {
-                        Label("\(self.connectionsStore.connectionsCount)", systemImage: "link")
-                            .help(self.tr("ui.traffic.connections", self.connectionsStore.connectionsCount))
-                            .accessibilityLabel(self.tr("ui.traffic.connections", self.connectionsStore.connectionsCount))
+                        Button {
+                            self.appViewModel.setActiveMenuTab(.connections)
+                        } label: {
+                            Label("\(self.connectionsStore.connectionsCount)", systemImage: "link")
+                                .foregroundStyle(self.isHoveringConnections ? self.nativeAccent : self.nativeSecondaryLabel)
+                                .padding(.horizontal, T.space4)
+                                .padding(.vertical, T.space1)
+                                .background(
+                                    self.isHoveringConnections ? self.nativeAccent.opacity(0.10) : .clear,
+                                    in: RoundedRectangle(cornerRadius: T.space4, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .onHover { self.isHoveringConnections = $0 }
+                        .help(self.tr("ui.traffic.open_connections", self.connectionsStore.connectionsCount))
+                        .accessibilityLabel(self.tr("ui.traffic.open_connections", self.connectionsStore.connectionsCount))
+
                         Label(ValueFormatter.bytesInteger(self.trafficStore.memory.inuse), systemImage: "memorychip")
                             .help(self.tr("ui.traffic.memory"))
                             .accessibilityLabel(self.tr("ui.traffic.memory") + ": " + ValueFormatter.bytesInteger(self.trafficStore.memory.inuse))
@@ -305,7 +320,7 @@ struct ConfigSwitcherMenu: TranslatingView {
 
         if let urlString = context.remoteSubscriptionURL {
             items.append(.action(self.tr("ui.action.copy_subscription_url"), symbol: "doc.on.doc") {
-                model.copyTextToPasteboard(urlString)
+                model.copySubscriptionURL(urlString)
             })
             items.append(.separator)
         }

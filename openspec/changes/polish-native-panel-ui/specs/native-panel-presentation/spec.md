@@ -8,7 +8,7 @@ The app SHALL 使用系统界面字体、专用技术等宽字体和统一内嵌
 - **THEN** 界面文字使用系统字体，技术内容使用等宽字体，数值保持对齐
 
 #### Scenario: Hover or focus an icon action
-- **WHEN** 用户将鼠标悬停或键盘聚焦到编辑笔、详情、测速、刷新或更多菜单等紧凑图标按钮上
+- **WHEN** 用户将鼠标悬停或键盘聚焦到编辑笔、详情、测速、刷新、标题栏 WebUI / 浏览器快捷分流或更多菜单等紧凑图标按钮上
 - **THEN** 按钮提供完整方形点击热区与圆角变色悬停背景，图标同步高亮；禁用状态不显示误导性悬停高亮
 
 #### Scenario: Open a nested icon menu
@@ -61,6 +61,7 @@ The app SHALL 在节点页默认以单行紧凑条呈现实时上下行速率、
 #### Scenario: Traffic chart toggled off by default
 - **WHEN** 用户首次打开节点页或未开启流量曲线图开关
 - **THEN** 顶部只显示紧凑的单行速率与状态摘要，不渲染曲线图，为下方提供商和策略组保留首屏空间
+- **AND** 点击状态摘要中的活跃连接数可直接切换到连接页
 
 #### Scenario: Traffic peaks
 - **WHEN** 用户开启流量曲线图开关且历史包含尖峰、零值或持续相等值
@@ -111,11 +112,17 @@ The app SHALL 为列表搜索框提供一键清空与空态重置筛选，为连
 
 #### Scenario: Pause live updates on connections and logs
 - **WHEN** 用户在连接页或日志页点击暂停刷新
-- **THEN** 冻结当前列表快照不再因实时流跳动，同时仍支持对冻结快照继续搜索、筛选或排序；恢复后立即同步最新实时数据
+- **THEN** 冻结当前列表快照不再因实时流跳动，同时仍支持对冻结快照继续搜索、筛选或排序；控制卡内显示紧凑的已暂停提示条及一键恢复按钮，避免挤压工具栏；恢复后立即同步最新实时数据
+- **AND** 连接数超过 120 条时数量徽章提示实际总连接数与 120 条展示上限；清空日志前弹出二次确认，筛选状态下复制日志优先复制当前筛选结果并显示复制反馈
 
 #### Scenario: Auto-expand matched groups in grouped rules view
 - **WHEN** 规则页处于「按策略分组」模式且存在搜索或筛选条件
 - **THEN** 自动展开当前命中的策略分组并允许手动折叠；清空筛选后恢复用户原有的手动展开状态
+- **AND** 规则表头与数据列按是否显示策略列及编辑操作对齐
+
+#### Scenario: Click-to-open settings popovers and unsaved exceptions feedback
+- **WHEN** 用户鼠标划过设置页下拉选项或顶部机器切换控件，或修改系统代理绕过列表尚未保存
+- **THEN** 设置页与顶部下拉菜单仅在点击时展开，避免划过误触；系统代理绕过列表存在未保存变更时显示未保存提示并高亮保存按钮
 
 ### Requirement: Proxy port disclosure
 The app SHALL 在设置页区分 HTTP / SOCKS5 共用的混合端口、独立 HTTP / SOCKS 端口与独立监听的透明代理端口，保留原生端口保存语义。
@@ -139,6 +146,7 @@ The app SHALL 为编辑与诊断弹窗提供统一标题、滚动表单和固定
 #### Scenario: Long form or save feedback
 - **WHEN** 编辑器内容、错误或订阅提示超过可用区域
 - **THEN** 内容可滚动，取消、保存或关闭操作仍可访问，保存中仍禁止意外关闭
+- **AND** 远程机器管理采用统一 `ModalSheetContainer` 样式，支持删除前二次确认与编辑页测试连接；策略组详情使用正确的节点列表标题并支持整行点击切换；新建规则、提供商和策略组时自动聚焦首输入框；复制主机、连接 ID、订阅链接或日志后显示统一轻提示
 
 ### Requirement: Preserve native configuration behavior
 The app SHALL 复用原有原生文件与运行态事务，界面优化不得引入私有持久化或隐式订阅合并。

@@ -136,3 +136,15 @@ TUN 协议栈菜单保持 10pt 等宽文本与小箭头、独立点击热区、�
 | `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
 | CodeGraph | 已同步 13 个变更文件，索引 `.codegraph/` 保持忽略 |
 | 残余 `.contextMenu` 检查 | `Sources/ClashBar/Views/` 中为 0 处 |
+
+## Full UI & Interaction Polish
+
+2026-11-30，完成全套 9 项 UI 与交互细节优化：标题栏 WebUI / 浏览器快捷分流图标统一为 18pt `compactIconButton`；设置页下拉与头部机器切换改为点击展开（`opensOnHover: false`），策略组保留悬停展开；规则表头与数据列按可编辑态和分组模式对齐；远程机器管理迁移至 `ModalSheetContainer`，补齐删除确认和编辑页测试连接；策略组详情修正节点列表标题、补齐悬停/选中样式与整行点击切换；连接/日志页暂停态移至控制卡内提示条并带一键恢复，补充连接 120 条上限提示、日志清空确认、筛选日志复制与代理页连接数点击直达连接页；系统代理绕过列表展示未保存标签并高亮保存按钮；新建规则、提供商和策略组自动聚焦首输入框；剪贴板复制统一弹出轻量 `StatusItemBanner` 反馈。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，0 个编译警告 |
+| `swift test` | 23 个套件共 123 项全部通过（含 3 项新增单测：统一复制反馈与筛选日志复制、系统代理绕过未保存检测、远程机器管理 Sheet 尺寸），0 失败 |
+| `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
+| CodeGraph | 已同步最新变更，索引 `.codegraph/` 保持忽略 |
+| 本地安装包 | `dist/ClashBar-0.3.7-apple-silicon-local-239.dmg`（`BUILD_NUMBER=239`，复用内置 `mihomo.gz`，SHA-256 校验通过） |

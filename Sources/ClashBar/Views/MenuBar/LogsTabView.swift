@@ -18,6 +18,7 @@ struct LogsTabView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @EnvironmentObject var logsStore: LogsStore
     @StateObject private var viewModel = LogsViewModel()
+    @State private var confirmClearAll = false
     @FocusState private var isSearchFocused: Bool
 
     var body: some View {
@@ -58,6 +59,16 @@ struct LogsTabView: TranslatingView {
         .onChange(of: self.appViewModel.searchFocusRequestID) { _ in
             self.isSearchFocused = true
         }
+        .alert(self.tr("ui.logs.clear_confirm_title"), isPresented: self.$confirmClearAll) {
+            Button(self.tr("ui.action.cancel"), role: .cancel) {}
+            Button(self.tr("ui.action.clear_all_logs"), role: .destructive) {
+                self.viewModel.clearPausedSnapshot()
+                self.appViewModel.clearAllLogs()
+                self.refreshData()
+            }
+        } message: {
+            Text(self.tr("ui.logs.clear_confirm_message", self.logsStore.errorLogs.count))
+        }
     }
 
     private func refreshData() {
@@ -75,15 +86,31 @@ struct LogsTabView: TranslatingView {
 
                 Spacer(minLength: 0)
 
-                if self.viewModel.isPaused {
-                    SemanticTag(text: self.tr("ui.action.paused"), tint: self.nativeWarning, monospaced: false)
-                }
-
                 self.coreLogLevelMenu
 
                 self.fractionSummaryBadge(current: filteredCount, total: totalCount)
             }
             self.logsSecondaryControlRow
+            if self.viewModel.isPaused {
+                HStack(spacing: T.space6) {
+                    Image(systemName: "pause.circle.fill")
+                        .font(.app(size: T.FontSize.caption, weight: .semibold))
+                        .foregroundStyle(self.nativeWarning)
+                    Text(self.tr("ui.action.paused_banner"))
+                        .font(.app(size: T.FontSize.caption, weight: .medium))
+                        .foregroundStyle(self.nativeSecondaryLabel)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button(self.tr("ui.action.resume")) {
+                        self.viewModel.togglePause(currentLogs: self.logsStore.errorLogs)
+                    }
+                    .buttonStyle(.link)
+                    .font(.app(size: T.FontSize.caption, weight: .semibold))
+                }
+                .padding(.horizontal, T.space8)
+                .padding(.vertical, T.space4)
+                .background(self.nativeWarning.opacity(0.09), in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
+            }
             self.filterTextField(
                 self.tr("ui.placeholder.search_logs"),
                 text: self.$viewModel.searchText,
@@ -92,7 +119,13 @@ struct LogsTabView: TranslatingView {
     }
 
     var logsSecondaryControlRow: some View {
-        HStack(spacing: T.space6) {
+        let isFiltered = self.viewModel.hasActiveFilters
+        let copyLabel = isFiltered
+            ? self.tr("ui.action.copy_filtered_logs", self.viewModel.visibleLogs.count)
+            : self.tr("ui.action.copy_all_logs")
+        let copyDisabled = isFiltered ? self.viewModel.visibleLogs.isEmpty : self.logsStore.errorLogs.isEmpty
+
+        return HStack(spacing: T.space6) {
             self.logsLevelFilterButtons
 
             Spacer(minLength: 0)
@@ -110,13 +143,17 @@ struct LogsTabView: TranslatingView {
 
             self.compactTopIcon(
                 "doc.on.doc",
-                label: self.tr("ui.action.copy_all_logs"),
+                label: copyLabel,
                 toneOverride: nativeSecondaryLabel)
             {
-                self.appViewModel.copyAllLogs()
+                if isFiltered {
+                    self.appViewModel.copyLogs(self.viewModel.visibleLogs, filtered: true)
+                } else {
+                    self.appViewModel.copyAllLogs()
+                }
             }
-            .help(self.tr("ui.action.copy_all_logs"))
-            .disabled(self.logsStore.errorLogs.isEmpty)
+            .help(copyLabel)
+            .disabled(copyDisabled)
 
             self.compactTopIcon(
                 "trash",
@@ -124,9 +161,7 @@ struct LogsTabView: TranslatingView {
                 role: .destructive,
                 warning: true)
             {
-                self.viewModel.clearPausedSnapshot()
-                self.appViewModel.clearAllLogs()
-                self.refreshData()
+                self.confirmClearAll = true
             }
             .help(self.tr("ui.action.clear_all_logs"))
             .disabled(self.logsStore.errorLogs.isEmpty)

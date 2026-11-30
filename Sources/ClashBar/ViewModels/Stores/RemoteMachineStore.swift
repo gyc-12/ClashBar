@@ -116,6 +116,10 @@ final class RemoteMachineStore: ObservableObject {
         await self.startProbe(for: machine).value
     }
 
+    func testConnection(to machine: RemoteMachine) async -> MachineConnectionStatus {
+        await Self.probe(machine: machine, session: self.session)
+    }
+
     func startPeriodicConnectivityChecks() {
         self.stopPeriodicConnectivityChecks()
         self.checkAllConnectivity()

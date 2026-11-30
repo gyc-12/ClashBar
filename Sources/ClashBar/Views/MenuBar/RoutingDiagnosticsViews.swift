@@ -39,6 +39,7 @@ struct ProxyGroupDetailView: TranslatingView {
     let name: String
     var embedded = false
     @State private var selectedHistoryNode: String?
+    @State private var hoveredNode: String?
     @State private var switching = false
 
     private var group: ProxyGroup? { self.proxyStore.proxyGroups.first { $0.name == self.name } }
@@ -93,7 +94,7 @@ struct ProxyGroupDetailView: TranslatingView {
                     }
                 }.appSectionCard(padding: 12)
                 VStack(alignment: .leading, spacing: 8) {
-                    AppSectionHeader(self.tr("ui.section.proxy_groups"), count: "\(group.all.count)")
+                    AppSectionHeader(self.tr("ui.diagnostics.nodes_list"), count: "\(group.all.count)")
                     let folded = appViewModel.foldedNodes(in: group)
                     FoldableNodesList(nodes: group.all, folded: folded, title: tr("ui.groups.timeouts", folded.count), emptyText: tr("ui.common.na")) { node in
                         self.nodeRow(node, group: group, interval: settings.interval)
@@ -107,6 +108,9 @@ struct ProxyGroupDetailView: TranslatingView {
 
     private func nodeRow(_ node: String, group: ProxyGroup, interval: Int?) -> some View {
         let samples = self.appViewModel.latencySamples(group: group.name, node: node)
+        let isSelected = node == group.now
+        let isHovered = self.hoveredNode == node
+        let selectable = self.isSelectable(group)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
@@ -117,16 +121,25 @@ struct ProxyGroupDetailView: TranslatingView {
                         self.switching = false
                     }
                 } label: {
-                    Image(systemName: node == group.now ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(node == group.now ? self.nativeAccent : self.nativeSecondaryLabel)
-                        .frame(width: 22, height: 30)
-                        .contentShape(RoundedRectangle(cornerRadius: MenuBarLayoutTokens.cornerRadius, style: .continuous))
+                    HStack(spacing: 8) {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isSelected ? self.nativeAccent : self.nativeSecondaryLabel)
+                            .frame(width: 16, height: 24)
+                        Text(node)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .font(.app(size: MenuBarLayoutTokens.FontSize.callout, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(self.nativePrimaryLabel)
+                        Spacer(minLength: 4)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(self.switching || !self.isSelectable(group))
-                .help(self.tr("ui.diagnostics.select_node"))
+                .buttonStyle(.plain)
+                .disabled(self.switching || !selectable)
+                .help(selectable ? self.tr("ui.diagnostics.select_node") : node)
                 .accessibilityLabel(self.tr("ui.diagnostics.select_node") + ": " + node)
-                Text(node).lineLimit(1).truncationMode(.middle).font(.app(size: MenuBarLayoutTokens.FontSize.callout))
-                Spacer(minLength: 4)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 Button { self.selectedHistoryNode = self.selectedHistoryNode == node ? nil : node } label: {
                     VStack(alignment: .trailing, spacing: 2) {
                         LatencyPillBadge(value: samples.last?.delay, text: self.appViewModel.delayText(group: group.name, node: node))
@@ -140,6 +153,12 @@ struct ProxyGroupDetailView: TranslatingView {
                     await self.appViewModel.refreshProxyLatency(group: group.name, node: node)
                 }
             }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(
+                isSelected ? self.nativeAccent.opacity(0.10) : isHovered ? Color.primary.opacity(0.04) : .clear,
+                in: RoundedRectangle(cornerRadius: MenuBarLayoutTokens.cornerRadius, style: .continuous))
+            .onHover { self.hoveredNode = self.nextHovered(current: self.hoveredNode, target: node, isHovering: $0) }
             if self.selectedHistoryNode == node { LatencyHistoryView(samples: samples, language: self.language) }
         }
     }

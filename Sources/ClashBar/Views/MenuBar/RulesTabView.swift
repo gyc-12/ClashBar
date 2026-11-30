@@ -123,15 +123,27 @@ struct RulesTabView: TranslatingView {
     }
 
     private var rulesToolbar: some View {
-        VStack(spacing: T.space8) {
+        let showsEditColumn = !self.appViewModel.isRemoteTarget
+            && !self.runtimeNavigation
+            && self.sourceItems.contains { $0.nativeEntry != nil }
+        let showsPolicyColumn = !self.viewModel.groupByPolicy || showsEditColumn
+
+        return VStack(spacing: T.space8) {
             self.tabControlCard {
                 self.rulesFilterControls
             }
             HStack(spacing: 0) {
                 Color.clear.frame(width: 24)
-                Text(self.tr("ui.rules.column.target_type")).frame(width: 132, alignment: .leading).padding(.trailing, T.space6)
-                Text(self.tr("ui.rules.column.policy")).frame(width: 90, alignment: .leading)
+                Text(self.tr("ui.rules.column.target_type"))
+                    .frame(width: showsPolicyColumn ? 132 : 132 + 90 + T.space6, alignment: .leading)
+                    .padding(.trailing, T.space6)
+                if showsPolicyColumn {
+                    Text(self.tr("ui.rules.column.policy")).frame(width: 90, alignment: .leading)
+                }
                 Text(self.tr("ui.diagnostics.hits_column")).frame(maxWidth: .infinity, alignment: .trailing)
+                if showsEditColumn {
+                    Color.clear.frame(width: T.compactRowHeight + T.space2)
+                }
             }
             .font(.app(size: T.FontSize.caption, weight: .medium)).foregroundStyle(.secondary)
             .padding(.horizontal, T.space8)
