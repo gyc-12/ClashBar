@@ -224,8 +224,24 @@ final class AppViewModel: ObservableObject {
     @Published var appearanceMode: AppAppearanceMode = .system
     @Published var isPanelPresented: Bool = false
     @Published var activeMenuTab: RootTab = .proxy
+    @Published var searchFocusRequestID: Int = 0
     @Published var connectionDetailContext: ConnectionSummary?
     @Published var proxyGroupDetailName: String?
+
+    var hasPresentedSheetContext: Bool {
+        self.quickRuleEditorContext != nil
+            || self.applicationRuleEditorContext != nil
+            || self.proxyProviderEditorContext != nil
+            || self.groupEditorContext != nil
+            || self.nativeRuleEditorContext != nil
+            || self.connectionDetailContext != nil
+            || self.proxyGroupDetailName != nil
+            || self.showsSiteChecks
+    }
+
+    func requestSearchFocus() {
+        self.searchFocusRequestID &+= 1
+    }
     @Published var ruleNavigationIDs: Set<String> = []
     var pendingConnectionRuleNavigation = false
     @Published var launchAtLoginEnabled: Bool = false

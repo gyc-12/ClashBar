@@ -76,15 +76,52 @@ final class ConnectionsViewModel: ObservableObject {
     @Published var transportFilter: ConnectionsTransportFilter = .all
     @Published var sortOption: ConnectionsSortOption = .default
     @Published var hoveredConnectionID: String?
+    @Published private(set) var isPaused: Bool = false
     @Published private(set) var visibleConnections: [ConnectionSummary] = []
+    private var pausedConnections: [ConnectionSummary]?
 
     init() {}
+
+    var hasActiveFilters: Bool {
+        !self.filterText.trimmed.isEmpty || self.transportFilter != .all
+    }
+
+    var pausedTotalCount: Int? {
+        self.isPaused ? self.pausedConnections?.count : nil
+    }
+
+    func togglePause(currentConnections: [ConnectionSummary]) {
+        if self.isPaused {
+            self.isPaused = false
+            self.pausedConnections = nil
+        } else {
+            self.isPaused = true
+            self.pausedConnections = currentConnections
+        }
+    }
+
+    func removePausedConnections(ids: Set<String>) {
+        guard self.isPaused, var snapshot = self.pausedConnections else { return }
+        snapshot.removeAll { ids.contains($0.id) }
+        self.pausedConnections = snapshot
+    }
+
+    func clearPausedSnapshot() {
+        guard self.isPaused else { return }
+        self.pausedConnections = []
+    }
+
+    func resetFilters() {
+        self.filterText = ""
+        self.transportFilter = .all
+    }
 
     func updateVisibleConnections(
         from connections: [ConnectionSummary],
         searchText: (ConnectionSummary) -> String)
     {
-        let source = connections.prefix(120)
+        let activeSource = self.isPaused ? (self.pausedConnections ?? []) : connections
+        let source = activeSource.prefix(120)
         let keyword = self.filterText.trimmed
 
         let filtered: [ConnectionSummary] = if keyword.isEmpty, self.transportFilter == .all {

@@ -378,7 +378,7 @@ extension ProxyTabView {
         let revealed = hovered || focused || testing
 
         return HStack(spacing: T.space4) {
-            AttachedPopoverMenu(width: 320) { _ in
+            AttachedPopoverMenu(width: 320, allowsKeyFocus: true, embedsScrollView: false) { _ in
                 GeometryReader { geo in
                     let columns = self.proxyGroupMainColumnWidths(totalWidth: geo.size.width)
                     HStack(spacing: T.space6) {
@@ -414,71 +414,82 @@ extension ProxyTabView {
                 .contentShape(Rectangle())
                 .help(group.name + "\n" + currentNode + " · " + delayText)
             } content: { dismiss in
-                self.popoverHeader(name: group.name, count: group.all.count) {
-                    if let iconURL {
-                        // The attached menu has its own hosting controller and needs the icon environment.
-                        self.proxyGroupLeadingIcon(iconURL)
-                            .environmentObject(self.appViewModel)
-                            .environment(\.proxyGroupIconCache, self.appViewModel.proxyGroupIconCache)
-                    }
-                } trailing: {
-                    HStack(spacing: T.space2) {
-                        if appViewModel.canStartProxyProviderEdit && appViewModel.nativeProvidersMatchRunningConfig,
-                           appViewModel.nativeProxyProviderDocument?.groups.contains(where: { $0.name == group.name }) == true {
-                            self.compactIconButton(
-                                symbol: "pencil",
-                                label: tr("ui.groups.edit"),
-                                tint: nativeInfo.opacity(T.Opacity.solid),
-                                size: T.compactRowHeight,
-                                fontSize: T.FontSize.callout)
-                            {
-                                dismiss()
-                                appViewModel.openGroupEditor(group.name)
-                            }
-                        }
-                        self.compactIconButton(
-                            symbol: "info.circle",
-                            label: tr("ui.diagnostics.group_details"),
-                            tint: nativeInfo.opacity(T.Opacity.solid),
-                            size: T.compactRowHeight,
-                            fontSize: T.FontSize.callout)
-                        {
-                            dismiss()
-                            self.appViewModel.proxyGroupDetailName = group.name
-                        }
-                        self.providerActionButton(.healthcheck, isLoading: testing, size: T.compactRowHeight) {
-                            await appViewModel.refreshGroupLatency(group)
-                        }
-                    }
-                }
-                SheetNote(text: tr("ui.diagnostics.popover_note"))
-                    .padding(.horizontal, T.space4).padding(.bottom, T.space6)
                 let nodes = sortGroupNodesByLatency ? self.sortedGroupNodes(group) : self.defaultGroupNodes(group)
                 let folded = appViewModel.foldedNodes(in: group)
-                FoldableNodesList(nodes: nodes, folded: folded, title: tr("ui.groups.timeouts", folded.count), emptyText: tr("ui.common.na")) { node in
-                    let samples = appViewModel.delaySamples(group: group.name, node: node)
-                    let summary = appViewModel.resolvedProxySelectionSummary(for: node)
-                    ProxyGroupPopoverNodeItem(title: node, typeText: proxyStore.proxyNodeTypes[node].trimmedNonEmpty,
-                                              resolvedSelectionText: summary?.inlineText, selectionChainHelpText: summary?.fullChainText,
-                                              delayText: appViewModel.delayText(group: group.name, node: node),
-                                              delaySamples: samples,
-                                              latestSample: appViewModel.latencySamples(group: group.name, node: node).last,
-                                              language: language, isTesting: appViewModel.isProxyLatencyTesting(group: group.name, node: node),
-                                              selected: node == group.now, testLatencyLabel: tr("ui.action.test_latency"),
-                                              onTestLatency: { await appViewModel.refreshProxyLatency(group: group.name, node: node) },
-                                              action: {
-                                                  dismiss()
-                                                  Task { await appViewModel.switchProxy(group: group.name, target: node) }
-                                              })
-                }
+                ProxyGroupPopoverBody(
+                    nodes: nodes,
+                    folded: folded,
+                    selectedNode: group.now,
+                    typeForNode: { proxyStore.proxyNodeTypes[$0] },
+                    searchPlaceholder: tr("ui.groups.search_nodes"),
+                    clearSearchLabel: tr("ui.action.clear_search"),
+                    resetFiltersTitle: tr("ui.action.reset_filters"),
+                    timeoutsTitle: { tr("ui.groups.timeouts", $0) },
+                    emptyText: tr("ui.common.na"),
+                    noMatchText: tr("ui.empty.nodes.no_match"),
+                    header: {
+                        self.popoverHeader(name: group.name, count: group.all.count) {
+                            if let iconURL {
+                                // The attached menu has its own hosting controller and needs the icon environment.
+                                self.proxyGroupLeadingIcon(iconURL)
+                                    .environmentObject(self.appViewModel)
+                                    .environment(\.proxyGroupIconCache, self.appViewModel.proxyGroupIconCache)
+                            }
+                        } trailing: {
+                            HStack(spacing: T.space2) {
+                                if self.canEditProxyGroup(named: group.name) {
+                                    self.compactIconButton(
+                                        symbol: "pencil",
+                                        label: tr("ui.groups.edit"),
+                                        tint: nativeInfo.opacity(T.Opacity.solid),
+                                        size: T.compactRowHeight,
+                                        fontSize: T.FontSize.callout)
+                                    {
+                                        dismiss()
+                                        appViewModel.openGroupEditor(group.name)
+                                    }
+                                }
+                                self.compactIconButton(
+                                    symbol: "info.circle",
+                                    label: tr("ui.diagnostics.group_details"),
+                                    tint: nativeInfo.opacity(T.Opacity.solid),
+                                    size: T.compactRowHeight,
+                                    fontSize: T.FontSize.callout)
+                                {
+                                    dismiss()
+                                    self.appViewModel.proxyGroupDetailName = group.name
+                                }
+                                self.providerActionButton(.healthcheck, isLoading: testing, size: T.compactRowHeight) {
+                                    await appViewModel.refreshGroupLatency(group)
+                                }
+                            }
+                        }
+                        SheetNote(text: tr("ui.diagnostics.popover_note"))
+                            .padding(.horizontal, T.space4).padding(.bottom, T.space6)
+                    },
+                    row: { node in
+                        let samples = appViewModel.delaySamples(group: group.name, node: node)
+                        let summary = appViewModel.resolvedProxySelectionSummary(for: node)
+                        ProxyGroupPopoverNodeItem(title: node, typeText: proxyStore.proxyNodeTypes[node].trimmedNonEmpty,
+                                                  resolvedSelectionText: summary?.inlineText, selectionChainHelpText: summary?.fullChainText,
+                                                  delayText: appViewModel.delayText(group: group.name, node: node),
+                                                  delaySamples: samples,
+                                                  latestSample: appViewModel.latencySamples(group: group.name, node: node).last,
+                                                  language: language, isTesting: appViewModel.isProxyLatencyTesting(group: group.name, node: node),
+                                                  selected: node == group.now, testLatencyLabel: tr("ui.action.test_latency"),
+                                                  onTestLatency: { await appViewModel.refreshProxyLatency(group: group.name, node: node) },
+                                                  action: {
+                                                      dismiss()
+                                                      Task { await appViewModel.switchProxy(group: group.name, target: node) }
+                                                  })
+                    })
             }
             .focused($focusedProxyGroupName, equals: group.name)
             .accessibilityAction(named: Text(tr("ui.action.test_latency"))) {
                 Task { await appViewModel.refreshGroupLatency(group) }
             }
-            .contextMenu {
-                Button(tr("ui.action.test_latency")) { Task { await appViewModel.refreshGroupLatency(group) } }
-                Button(tr("ui.diagnostics.group_details")) { appViewModel.proxyGroupDetailName = group.name }
+            .nativeContextMenu {
+                self.proxyGroupRowContextMenu(for: group)
             }
             self.compactAsyncIconButton(symbol: "gauge", label: tr("ui.action.test_latency"), tint: nativeTeal,
                                         isLoading: testing, size: 22, fontSize: T.FontSize.callout, isRevealed: revealed) {
@@ -488,6 +499,30 @@ extension ProxyTabView {
         .padding(.horizontal, T.space4)
         .background(nativeHoverRowBackground(hovered || focused))
         .onHover { hoveredProxyGroupName = self.nextHovered(current: hoveredProxyGroupName, target: group.name, isHovering: $0) }
+    }
+
+    private func canEditProxyGroup(named groupName: String) -> Bool {
+        appViewModel.canStartProxyProviderEdit
+            && appViewModel.nativeProvidersMatchRunningConfig
+            && appViewModel.nativeProxyProviderDocument?.groups.contains(where: { $0.name == groupName }) == true
+    }
+
+    private func proxyGroupRowContextMenu(for group: ProxyGroup) -> [CompactMenuItem] {
+        let model = self.appViewModel
+        var items: [CompactMenuItem] = [
+            .action(tr("ui.action.test_latency"), symbol: "gauge") {
+                Task { await model.refreshGroupLatency(group) }
+            },
+            .action(tr("ui.diagnostics.group_details"), symbol: "info.circle") {
+                model.proxyGroupDetailName = group.name
+            },
+        ]
+        if self.canEditProxyGroup(named: group.name) {
+            items.append(.action(tr("ui.groups.edit"), symbol: "pencil") {
+                model.openGroupEditor(group.name)
+            })
+        }
+        return items
     }
 
     private func proxyGroupMainColumnWidths(totalWidth: CGFloat) -> (name: CGFloat, current: CGFloat, delay: CGFloat) {
@@ -583,7 +618,94 @@ extension ProxyTabView {
     }
 }
 
+struct ProxyGroupPopoverBody<Header: View, Row: View>: View {
+    let nodes: [String]
+    let folded: Set<String>
+    let selectedNode: String?
+    let typeForNode: (String) -> String?
+    let searchPlaceholder: String
+    let clearSearchLabel: String
+    let resetFiltersTitle: String
+    let timeoutsTitle: (Int) -> String
+    let emptyText: String
+    let noMatchText: String
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let row: (String) -> Row
+
+    @State private var searchText = ""
+    @State private var didInitialScroll = false
+
+    private var showsSearchBar: Bool {
+        self.nodes.count > FoldableNodesList<Row>.searchThreshold || !self.searchText.isEmpty
+    }
+
+    var body: some View {
+        let query = self.searchText.trimmed
+        let isSearching = !query.isEmpty
+        let filteredNodes = FoldableNodesList<Row>.filteredNodes(
+            nodes: self.nodes,
+            query: query,
+            typeForNode: self.typeForNode)
+        let effectiveFolded = isSearching ? Set<String>() : self.folded
+
+        VStack(alignment: .leading, spacing: 0) {
+            self.header()
+
+            if self.showsSearchBar {
+                self.filterTextField(
+                    self.searchPlaceholder,
+                    text: self.$searchText,
+                    clearLabel: self.clearSearchLabel)
+                    .padding(.horizontal, T.space4)
+                    .padding(.bottom, T.space6)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    if filteredNodes.isEmpty, isSearching {
+                        HStack(spacing: T.space8) {
+                            Text(self.noMatchText)
+                                .font(.app(size: T.FontSize.caption, weight: .regular))
+                                .foregroundStyle(self.nativeSecondaryLabel)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button(self.resetFiltersTitle) {
+                                self.searchText = ""
+                            }
+                            .appBorderedButtonStyle()
+                            .controlSize(.small)
+                        }
+                        .padding(.horizontal, T.space6)
+                        .padding(.vertical, T.space8)
+                    } else {
+                        let visibleFolded = effectiveFolded.intersection(filteredNodes)
+                        FoldableNodesList(
+                            nodes: filteredNodes,
+                            folded: visibleFolded,
+                            title: self.timeoutsTitle(visibleFolded.count),
+                            emptyText: self.emptyText,
+                            row: self.row)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .onAppear {
+                    guard !self.didInitialScroll,
+                          let selectedNode = self.selectedNode,
+                          filteredNodes.contains(selectedNode),
+                          !effectiveFolded.contains(selectedNode)
+                    else { return }
+                    self.didInitialScroll = true
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(selectedNode, anchor: .center)
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct FoldableNodesList<Row: View>: View {
+    static var searchThreshold: Int { 12 }
+
     let nodes: [String]
     let folded: Set<String>
     let title: String
@@ -592,6 +714,22 @@ struct FoldableNodesList<Row: View>: View {
 
     @State private var frozenNodes: [String]
     @State private var expanded = false
+
+    static func filteredNodes(
+        nodes: [String],
+        query: String,
+        typeForNode: (String) -> String?) -> [String]
+    {
+        let trimmed = query.trimmed
+        guard !trimmed.isEmpty else { return nodes }
+        return nodes.filter { node in
+            if node.localizedStandardContains(trimmed) { return true }
+            if let type = typeForNode(node)?.trimmedNonEmpty, type.localizedStandardContains(trimmed) {
+                return true
+            }
+            return false
+        }
+    }
 
     init(nodes: [String], folded: Set<String>, title: String, emptyText: String, @ViewBuilder row: @escaping (String) -> Row) {
         self.nodes = nodes
@@ -617,11 +755,13 @@ struct FoldableNodesList<Row: View>: View {
         } else {
             VStack(spacing: 0) {
                 ForEach(current.filter { !folded.contains($0) }, id: \.self) { node in
-                    self.row(node)
+                    self.row(node).id(node)
                 }
                 if !folded.isEmpty {
                     DisclosureGroup(title, isExpanded: $expanded) {
-                        ForEach(current.filter(folded.contains), id: \.self, content: row)
+                        ForEach(current.filter(folded.contains), id: \.self) { node in
+                            self.row(node).id(node)
+                        }
                     }.padding(.vertical, 4)
                 }
             }

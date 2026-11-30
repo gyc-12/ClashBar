@@ -716,3 +716,14 @@
 "ui.connections.close_all_menu" = "Close all connections…";
 "ui.connections.close_all_confirm_title" = "Close all active connections?";
 "ui.connections.close_all_confirm_message" = "This closes all active network connections on the current %@ core.";
+"ui.action.open_panel" = "Open Panel";
+"ui.action.clear_search" = "Clear Search";
+"ui.action.reset_filters" = "Reset Filters";
+"ui.action.pause_refresh" = "Pause Live Updates";
+"ui.action.resume_refresh" = "Resume Live Updates";
+"ui.action.paused" = "Paused";
+"ui.groups.search_nodes" = "Search nodes or types";
+"ui.empty.nodes.no_match" = "No matching nodes";
+"ui.empty.connections.no_match" = "No connections match the current filters";
+"ui.empty.logs.no_match" = "No logs match the current filters";
+"ui.rules.refresh_help" = "Refresh rules (Right-click to update all rule providers)";

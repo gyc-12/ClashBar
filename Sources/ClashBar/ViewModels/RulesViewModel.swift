@@ -68,6 +68,33 @@ struct RuleGroup: Equatable, Identifiable {
     }
 }
 
+struct RulesGroupExpansionState: Equatable {
+    var manualExpanded: Set<String> = []
+    var collapsedWhileFiltered: Set<String> = []
+
+    func isExpanded(_ policy: String, isFiltering: Bool) -> Bool {
+        isFiltering
+            ? !self.collapsedWhileFiltered.contains(policy)
+            : self.manualExpanded.contains(policy)
+    }
+
+    mutating func toggle(_ policy: String, isFiltering: Bool) {
+        if isFiltering {
+            if !self.collapsedWhileFiltered.insert(policy).inserted {
+                self.collapsedWhileFiltered.remove(policy)
+            }
+        } else {
+            if !self.manualExpanded.insert(policy).inserted {
+                self.manualExpanded.remove(policy)
+            }
+        }
+    }
+
+    mutating func resetFilterOverrides() {
+        self.collapsedWhileFiltered.removeAll()
+    }
+}
+
 struct PresentRulesOutput: Equatable {
     let rules: [RuleItem]
     let groups: [RuleGroup]
@@ -90,6 +117,20 @@ final class RulesViewModel: ObservableObject {
     @Published private(set) var output: PresentRulesOutput = .empty
 
     init() {}
+
+    var hasActiveFilters: Bool {
+        !self.filterText.trimmed.isEmpty
+            || self.typeFilter != .all
+            || !self.policyFilter.isAll
+            || self.customOnly
+    }
+
+    func resetFilters() {
+        self.filterText = ""
+        self.typeFilter = .all
+        self.policyFilter = .all
+        self.customOnly = false
+    }
 
     func updateVisibleRules(items: [RuleItem], providers: [String: ProviderDetail]) {
         let items = self.customOnly ? items.filter { $0.nativeEntry?.isCustom == true } : items

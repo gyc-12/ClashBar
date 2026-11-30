@@ -20,6 +20,10 @@ The app SHALL 使用系统界面字体、专用技术等宽字体和统一内嵌
 - **THEN** 子菜单保持可聚焦，选择操作针对打开菜单时的目标；本地不可编辑时选项禁用，远程目标只显示本地限制提示，无可解析目标时不显示子菜单
 - **AND** 行的普通点击、关闭或编辑按钮、悬停、提示和滚动仍按原方式工作，不弹出空菜单
 
+#### Scenario: Unified native context menus across panel controls
+- **WHEN** 用户右键或按住 Control 点按策略组行、配置切换弹窗中的配置项或规则页刷新按钮
+- **THEN** 均弹出原生 `NSMenu`，不受实时刷新影响；在附属弹窗内跟踪右键菜单时不会误关闭宿主弹窗，且保留绑定 Wi-Fi、复制订阅链接、删除配置和更新规则集等原有动作
+
 #### Scenario: Reduce transparency
 - **WHEN** 系统启用减少透明度
 - **THEN** 卡片使用可读的实色背景，文字和选中状态仍清晰
@@ -42,6 +46,14 @@ The app SHALL 使用 376pt 面板、紧凑水平模式切换和清晰页面选�
 #### Scenario: Open the configuration switcher
 - **WHEN** 用户打开「切换配置」
 - **THEN** 配置列表、管理操作和 Wi-Fi 自动切换使用与主面板一致的卡片，当前文件有勾选标记；远程刷新、右键绑定和删除保持可用，长列表可滚动
+
+#### Scenario: Guard modal sheets from outside clicks
+- **WHEN** 面板处于未固定状态且已打开任意 Sheet 弹窗（含原位规则编辑、应用分流编辑、连接详情、策略组详情或远程机器管理）
+- **THEN** 点击面板外部不会关闭主面板或正在编辑的弹窗
+
+#### Scenario: Status bar quick menu and panel shortcuts
+- **WHEN** 用户右键点击状态栏图标，或在面板打开且无 Sheet 遮挡时按下 `Esc`、`⌘1` 至 `⌘5` 或 `⌘F`
+- **THEN** 右键状态栏图标弹出原生快捷菜单，可打开面板、切换代理模式、开关系统代理/TUN、启停核心或退出；面板内 `⌘1` 至 `⌘5` 切换页面，`⌘F` 聚焦当前列表页搜索框，`Esc` 优先关闭侧边弹窗并在未编辑且未固定时关闭主面板
 
 ### Requirement: Readable traffic dashboard
 The app SHALL 在节点页默认以单行紧凑条呈现实时上下行速率、连接数与内存，并通过系统设置中的开关控制是否显示平滑流量曲线图。
@@ -85,6 +97,25 @@ The app SHALL 在节点页以双列磁贴呈现系统代理与 TUN，在系统�
 #### Scenario: Keep unresolved rows compact
 - **WHEN** 菜单项是普通节点、DIRECT / REJECT、空组或没有当前选择的组
 - **THEN** 保留 40pt 单行与右侧类型标签，不显示空副行或推测出的节点
+
+#### Scenario: Search and locate nodes in a large group popover
+- **WHEN** 策略组包含较多节点（超过 12 个）并打开二级节点菜单
+- **THEN** 弹窗顶部固定展示带一键清空的节点搜索框，支持按名称或类型过滤并保持输入焦点不被鼠标移出误关；初次打开时自动滚动定位到当前选中节点
+
+### Requirement: List filtering, live pause, and grouped rule expansion
+The app SHALL 为列表搜索框提供一键清空与空态重置筛选，为连接与日志页提供暂停实时刷新的冻结快照，并在规则页按策略分组筛选时自动展开命中分组。
+
+#### Scenario: Clear search text and reset empty filter states
+- **WHEN** 用户在任意搜索框输入文字，或在规则、连接、日志页组合筛选后结果为空
+- **THEN** 搜索框右侧显示一键清空按钮；筛选无匹配时展示提示并提供「重置筛选」按钮一键恢复全部筛选条件
+
+#### Scenario: Pause live updates on connections and logs
+- **WHEN** 用户在连接页或日志页点击暂停刷新
+- **THEN** 冻结当前列表快照不再因实时流跳动，同时仍支持对冻结快照继续搜索、筛选或排序；恢复后立即同步最新实时数据
+
+#### Scenario: Auto-expand matched groups in grouped rules view
+- **WHEN** 规则页处于「按策略分组」模式且存在搜索或筛选条件
+- **THEN** 自动展开当前命中的策略分组并允许手动折叠；清空筛选后恢复用户原有的手动展开状态
 
 ### Requirement: Proxy port disclosure
 The app SHALL 在设置页区分 HTTP / SOCKS5 共用的混合端口、独立 HTTP / SOCKS 端口与独立监听的透明代理端口，保留原生端口保存语义。

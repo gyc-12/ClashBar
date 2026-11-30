@@ -194,6 +194,13 @@ private struct StatusItemBannerRootView: View {
     }
 }
 
+enum PanelShortcutAction: Equatable {
+    case closeSidePopover
+    case closePanel
+    case selectTab(RootTab)
+    case focusSearch
+}
+
 @MainActor
 final class StatusItemController: NSObject {
     private let appViewModel: AppViewModel
@@ -222,6 +229,7 @@ final class StatusItemController: NSObject {
     private var lastDisplayRefreshAt: Date = .distantPast
     private var lastRenderedKey: MenuBarDisplay?
     private var globalEventMonitor: Any?
+    private var localKeyMonitor: Any?
     private var screenParametersObserver: Any?
     private var lockedPanelOriginX: CGFloat?
     private var popoverHostingController: NSHostingController<StatusItemPopoverRootView>?
@@ -285,6 +293,7 @@ final class StatusItemController: NSObject {
         self.pinStateCancellable?.cancel()
         self.bannerCancellable?.cancel()
         self.stopGlobalMonitor()
+        self.stopLocalKeyMonitor()
         self.stopObservingScreenParameters()
         self.bannerPanel.orderOut(nil)
         self.unloadPopoverContent()
@@ -305,12 +314,103 @@ final class StatusItemController: NSObject {
     private func togglePopover(_ sender: AnyObject?) {
         guard let button = statusItem.button else { return }
 
+        if let event = NSApp.currentEvent, Self.isStatusItemContextEvent(event.type, modifiers: event.modifierFlags) {
+            if self.panel.isVisible {
+                self.closePopover(nil)
+            }
+            self.presentStatusItemQuickMenu(relativeTo: button)
+            return
+        }
+
         if self.panel.isVisible {
             self.closePopover(nil)
             return
         }
 
         self.openPopover(relativeTo: button)
+    }
+
+    static func isStatusItemContextEvent(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags) -> Bool {
+        type == .rightMouseUp
+            || type == .rightMouseDown
+            || ((type == .leftMouseUp || type == .leftMouseDown) && modifiers.contains(.control))
+    }
+
+    static func makeQuickMenuItems(
+        appViewModel: AppViewModel,
+        onOpenPanel: @escaping @MainActor () -> Void) -> [CompactMenuItem]
+    {
+        let modeEntries: [(CoreMode, String)] = [
+            (.rule, "ui.mode.rule"),
+            (.global, "ui.mode.global"),
+            (.direct, "ui.mode.direct"),
+        ]
+
+        var items: [CompactMenuItem] = [
+            .action(appViewModel.tr("ui.action.open_panel"), symbol: "macwindow") {
+                onOpenPanel()
+            },
+            .separator,
+        ]
+
+        for (mode, key) in modeEntries {
+            items.append(.toggle(
+                appViewModel.tr(key),
+                isOn: appViewModel.currentMode == mode,
+                isDisabled: !appViewModel.isModeSwitchEnabled)
+            { _ in
+                Task { await appViewModel.switchMode(to: mode) }
+            })
+        }
+
+        items.append(.separator)
+        items.append(.toggle(
+            appViewModel.tr("ui.quick.system_proxy"),
+            isOn: appViewModel.isSystemProxyEnabled,
+            isDisabled: appViewModel.proxyStore.isProxySyncing)
+        { nextValue in
+            Task { await appViewModel.toggleSystemProxy(nextValue) }
+        })
+        items.append(.toggle(
+            appViewModel.tr("ui.quick.tun_mode"),
+            isOn: appViewModel.isTunEnabled,
+            isDisabled: !appViewModel.isTunToggleEnabled)
+        { nextValue in
+            Task { await appViewModel.toggleTunMode(nextValue) }
+        })
+
+        items.append(.separator)
+        items.append(.action(
+            appViewModel.primaryCoreActionLabel,
+            isDisabled: appViewModel.isRemoteTarget || !appViewModel.isPrimaryCoreActionEnabled,
+            symbol: appViewModel.primaryCoreActionIconName)
+        {
+            Task { await appViewModel.performPrimaryCoreAction() }
+        })
+        if appViewModel.isRuntimeRunning {
+            items.append(.action(
+                appViewModel.tr("ui.action.stop"),
+                isDisabled: appViewModel.isRemoteTarget || appViewModel.isCoreActionProcessing,
+                symbol: "stop.circle")
+            {
+                Task { await appViewModel.stopCore() }
+            })
+        }
+
+        items.append(.separator)
+        items.append(.action(appViewModel.tr("ui.action.quit"), role: .destructive, symbol: "power") {
+            Task { await appViewModel.quitApp() }
+        })
+        return items
+    }
+
+    private func presentStatusItemQuickMenu(relativeTo button: NSStatusBarButton) {
+        let compactMenu = CompactMenu(items: Self.makeQuickMenuItems(appViewModel: self.appViewModel) { [weak self] in
+            self?.presentPopover()
+        })
+        withExtendedLifetime(compactMenu) {
+            _ = compactMenu.popUp(below: button)
+        }
     }
 
     private func openPopover(relativeTo button: NSStatusBarButton) {
@@ -327,16 +427,19 @@ final class StatusItemController: NSObject {
         self.suppressPanelScrollIndicators()
         self.schedulePanelStabilizationPasses(for: button)
         self.startGlobalMonitor()
+        self.startLocalKeyMonitor()
         self.viewModel.setPanelPresented(true)
     }
 
     @objc
     private func closePopover(_ sender: Any?) {
+        SideAttachedPopoverRegistry.closeActivePopover()
         self.panel.orderOut(sender)
         self.lockedPanelOriginX = nil
         self.panelStabilizationTask?.cancel()
         self.panelStabilizationTask = nil
         self.stopGlobalMonitor()
+        self.stopLocalKeyMonitor()
         self.unloadPopoverContent()
         self.viewModel.setPanelPresented(false)
     }
@@ -396,7 +499,7 @@ final class StatusItemController: NSObject {
         button.imagePosition = .imageOnly
         button.target = self
         button.action = #selector(self.togglePopover(_:))
-        button.sendAction(on: [.leftMouseUp])
+        button.sendAction(on: [.leftMouseUp, .rightMouseUp])
     }
 
     private func bindSession() {
@@ -527,6 +630,60 @@ final class StatusItemController: NSObject {
             isTunEnabled: display.isTunEnabled)
     }
 
+    static func shouldDismissPopoverOnOutsideClick(
+        isPinned: Bool,
+        hasAttachedSheet: Bool,
+        hasModalEditorContext: Bool,
+        isReadingBrowser: Bool) -> Bool
+    {
+        !isPinned && !hasAttachedSheet && !hasModalEditorContext && !isReadingBrowser
+    }
+
+    static func resolveShortcutAction(
+        keyCode: UInt16,
+        characters: String?,
+        modifiers: NSEvent.ModifierFlags,
+        isPinned: Bool,
+        hasAttachedSheet: Bool,
+        hasSidePopover: Bool,
+        isEditingText: Bool,
+        currentTab: RootTab) -> PanelShortcutAction?
+    {
+        guard !hasAttachedSheet else { return nil }
+        let relevant = modifiers.intersection([.command, .option, .control, .shift])
+        let lower = characters?.lowercased()
+
+        if relevant == .command {
+            switch lower {
+            case "1": return .selectTab(.proxy)
+            case "2": return .selectTab(.rules)
+            case "3": return .selectTab(.connections)
+            case "4": return .selectTab(.logs)
+            case "5": return .selectTab(.system)
+            case "f":
+                switch currentTab {
+                case .rules, .connections, .logs:
+                    return .focusSearch
+                case .proxy, .system:
+                    return nil
+                }
+            default:
+                return nil
+            }
+        }
+
+        if keyCode == 53, relevant.isEmpty {
+            if hasSidePopover {
+                return .closeSidePopover
+            }
+            if !isEditingText, !isPinned {
+                return .closePanel
+            }
+        }
+
+        return nil
+    }
+
     private func startGlobalMonitor() {
         self.stopGlobalMonitor()
         self.globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [
@@ -535,9 +692,12 @@ final class StatusItemController: NSObject {
         ]) { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if !self.appViewModel.isPinned, self.appViewModel.quickRuleEditorContext == nil,
-                   self.appViewModel.proxyProviderEditorContext == nil, self.appViewModel.groupEditorContext == nil,
-                   !self.appViewModel.showsSiteChecks, !self.appViewModel.isReadingBrowser {
+                if Self.shouldDismissPopoverOnOutsideClick(
+                    isPinned: self.appViewModel.isPinned,
+                    hasAttachedSheet: self.panel.attachedSheet != nil,
+                    hasModalEditorContext: self.appViewModel.hasPresentedSheetContext,
+                    isReadingBrowser: self.appViewModel.isReadingBrowser)
+                {
                     self.closePopover(nil)
                 }
             }
@@ -548,6 +708,44 @@ final class StatusItemController: NSObject {
         guard let globalEventMonitor else { return }
         NSEvent.removeMonitor(globalEventMonitor)
         self.globalEventMonitor = nil
+    }
+
+    private func startLocalKeyMonitor() {
+        self.stopLocalKeyMonitor()
+        self.localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            guard let self, self.panel.isVisible else { return event }
+            let isEditingText = (NSApp.keyWindow?.firstResponder is NSTextView)
+            guard let action = Self.resolveShortcutAction(
+                keyCode: event.keyCode,
+                characters: event.charactersIgnoringModifiers,
+                modifiers: event.modifierFlags,
+                isPinned: self.appViewModel.isPinned,
+                hasAttachedSheet: self.panel.attachedSheet != nil || self.appViewModel.hasPresentedSheetContext,
+                hasSidePopover: SideAttachedPopoverRegistry.hasActivePopover,
+                isEditingText: isEditingText,
+                currentTab: self.appViewModel.activeMenuTab)
+            else {
+                return event
+            }
+
+            switch action {
+            case .closeSidePopover:
+                SideAttachedPopoverRegistry.closeActivePopover()
+            case .closePanel:
+                self.closePopover(nil)
+            case let .selectTab(tab):
+                self.appViewModel.setActiveMenuTab(tab)
+            case .focusSearch:
+                self.appViewModel.requestSearchFocus()
+            }
+            return nil
+        }
+    }
+
+    private func stopLocalKeyMonitor() {
+        guard let localKeyMonitor else { return }
+        NSEvent.removeMonitor(localKeyMonitor)
+        self.localKeyMonitor = nil
     }
 
     private func observeScreenParameterChanges() {

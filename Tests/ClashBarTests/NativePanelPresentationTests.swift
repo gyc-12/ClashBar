@@ -531,4 +531,177 @@ struct NativePanelPresentationTests {
         #expect(!ClashBarAppDelegate.shouldSuppressWindow(
             className: "NSWindow", isPanel: false, hasSheetParent: true))
     }
+
+    @MainActor
+    @Test func outsideClickDismissalGuardsAllSheetsAndPinnedState() {
+        #expect(StatusItemController.shouldDismissPopoverOnOutsideClick(
+            isPinned: false, hasAttachedSheet: false, hasModalEditorContext: false, isReadingBrowser: false))
+        #expect(!StatusItemController.shouldDismissPopoverOnOutsideClick(
+            isPinned: true, hasAttachedSheet: false, hasModalEditorContext: false, isReadingBrowser: false))
+        #expect(!StatusItemController.shouldDismissPopoverOnOutsideClick(
+            isPinned: false, hasAttachedSheet: true, hasModalEditorContext: false, isReadingBrowser: false))
+        #expect(!StatusItemController.shouldDismissPopoverOnOutsideClick(
+            isPinned: false, hasAttachedSheet: false, hasModalEditorContext: true, isReadingBrowser: false))
+        #expect(!StatusItemController.shouldDismissPopoverOnOutsideClick(
+            isPinned: false, hasAttachedSheet: false, hasModalEditorContext: false, isReadingBrowser: true))
+    }
+
+    @MainActor
+    @Test func panelShortcutsRouteTabsSearchAndEscapePriority() {
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 18, characters: "1", modifiers: .command, isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: false, currentTab: .logs) == .selectTab(.proxy))
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 23, characters: "5", modifiers: .command, isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: false, currentTab: .proxy) == .selectTab(.system))
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 3, characters: "f", modifiers: .command, isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: false, currentTab: .connections) == .focusSearch)
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 3, characters: "f", modifiers: .command, isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: false, currentTab: .proxy) == nil)
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 53, characters: nil, modifiers: [], isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: true, isEditingText: true, currentTab: .proxy) == .closeSidePopover)
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 53, characters: nil, modifiers: [], isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: true, currentTab: .rules) == nil)
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 53, characters: nil, modifiers: [], isPinned: true, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: false, currentTab: .proxy) == nil)
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 53, characters: nil, modifiers: [], isPinned: false, hasAttachedSheet: false,
+            hasSidePopover: false, isEditingText: false, currentTab: .proxy) == .closePanel)
+        #expect(StatusItemController.resolveShortcutAction(
+            keyCode: 18, characters: "1", modifiers: .command, isPinned: false, hasAttachedSheet: true,
+            hasSidePopover: false, isEditingText: false, currentTab: .rules) == nil)
+    }
+
+    @MainActor
+    @Test func statusItemQuickMenuReflectsModeTogglesAndOpenAction() throws {
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+        model.currentMode = .global
+        model.isSystemProxyEnabled = true
+        var opened = false
+        let menu = CompactMenu(items: StatusItemController.makeQuickMenuItems(appViewModel: model) {
+            opened = true
+        })
+
+        let titles = menu.menu.items.filter { !$0.isSeparatorItem }.map(\.title)
+        #expect(titles.first == model.tr("ui.action.open_panel"))
+        #expect(titles.last == model.tr("ui.action.quit"))
+        let globalItem = try #require(menu.menu.items.first { $0.title == model.tr("ui.mode.global") })
+        let ruleItem = try #require(menu.menu.items.first { $0.title == model.tr("ui.mode.rule") })
+        let proxyItem = try #require(menu.menu.items.first { $0.title == model.tr("ui.quick.system_proxy") })
+        #expect(globalItem.state == .on && ruleItem.state == .off)
+        #expect(proxyItem.state == .on)
+
+        menu.performAction(at: 0)
+        #expect(opened)
+        #expect(StatusItemController.isStatusItemContextEvent(.rightMouseUp, modifiers: []))
+        #expect(StatusItemController.isStatusItemContextEvent(.leftMouseUp, modifiers: .control))
+        #expect(!StatusItemController.isStatusItemContextEvent(.leftMouseUp, modifiers: []))
+    }
+
+    @MainActor
+    @Test func proxyNodePopoverFiltersByNameAndTypeAndFitsSurface() {
+        let nodes = (1...16).map { "Node-\($0)" } + ["HK-IEPL-01", "JP-Edge-02"]
+        let types = ["HK-IEPL-01": "VLESS", "JP-Edge-02": "Trojan"]
+        #expect(FoldableNodesList<EmptyView>.filteredNodes(nodes: nodes, query: "  ", typeForNode: { types[$0] }) == nodes)
+        #expect(FoldableNodesList<EmptyView>.filteredNodes(nodes: nodes, query: "iepl", typeForNode: { types[$0] }) == ["HK-IEPL-01"])
+        #expect(FoldableNodesList<EmptyView>.filteredNodes(nodes: nodes, query: "trojan", typeForNode: { types[$0] }) == ["JP-Edge-02"])
+
+        let surface = AttachedPopoverSurface(width: 320, maxHeight: 260, embedsScrollView: false) {
+            ProxyGroupPopoverBody(
+                nodes: nodes,
+                folded: [],
+                selectedNode: "HK-IEPL-01",
+                typeForNode: { types[$0] },
+                searchPlaceholder: "Search",
+                clearSearchLabel: "Clear",
+                resetFiltersTitle: "Reset",
+                timeoutsTitle: { "Timeouts (\($0))" },
+                emptyText: "N/A",
+                noMatchText: "No match",
+                header: { Text("PROXY").frame(height: 28) },
+                row: { node in Text(node).frame(height: 40) })
+        }
+        let host = NSHostingView(rootView: surface)
+        host.frame = NSRect(origin: .zero, size: host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        #expect(abs(host.fittingSize.width - 320) < 0.5)
+        #expect(host.fittingSize.height <= 260 && host.fittingSize.height > 0)
+    }
+
+    @MainActor
+    @Test func connectionsAndLogsPauseFreezesLiveUpdatesWhileAllowingLocalFiltering() {
+        let connVM = ConnectionsViewModel()
+        let c1 = ConnectionSummary(id: "1", upload: 10, download: 20, start: nil, rule: "DOMAIN", rulePayload: "apple.com",
+                                   chains: ["DIRECT"], metadata: ConnectionMetadata(network: "tcp", sourceIP: nil, destinationIP: nil,
+                                                                                    host: "apple.com", process: nil, processPath: nil,
+                                                                                    sourcePort: nil, destinationPort: nil, dnsMode: nil,
+                                                                                    sniffHost: nil, inboundName: nil))
+        let c2 = ConnectionSummary(id: "2", upload: 30, download: 40, start: nil, rule: "DOMAIN", rulePayload: "github.com",
+                                   chains: ["PROXY"], metadata: ConnectionMetadata(network: "udp", sourceIP: nil, destinationIP: nil,
+                                                                                   host: "github.com", process: nil, processPath: nil,
+                                                                                   sourcePort: nil, destinationPort: nil, dnsMode: nil,
+                                                                                   sniffHost: nil, inboundName: nil))
+        let search: (ConnectionSummary) -> String = { $0.metadata?.host ?? "" }
+        connVM.updateVisibleConnections(from: [c1], searchText: search)
+        #expect(connVM.visibleConnections.map(\.id) == ["1"])
+
+        connVM.togglePause(currentConnections: [c1])
+        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        #expect(connVM.visibleConnections.map(\.id) == ["1"])
+
+        connVM.filterText = "nonexistent"
+        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        #expect(connVM.visibleConnections.isEmpty && connVM.hasActiveFilters)
+        connVM.resetFilters()
+        connVM.removePausedConnections(ids: ["1"])
+        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        #expect(connVM.visibleConnections.isEmpty)
+
+        connVM.togglePause(currentConnections: [c1, c2])
+        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        #expect(connVM.visibleConnections.map(\.id) == ["1", "2"])
+
+        let logVM = LogsViewModel()
+        let l1 = AppErrorLogEntry(source: .mihomo, level: "INFO", message: "first log")
+        let l2 = AppErrorLogEntry(source: .clashbar, level: "ERROR", message: "second log")
+        logVM.updateVisibleLogs(from: [l1], searchTextContent: { $0.message }, normalizedLevel: { $0 }, levelFilter: { _ in .info })
+        logVM.togglePause(currentLogs: [l1])
+        logVM.updateVisibleLogs(from: [l1, l2], searchTextContent: { $0.message }, normalizedLevel: { $0 }, levelFilter: { _ in .info })
+        #expect(logVM.visibleLogs.count == 1)
+        logVM.searchText = "missing"
+        logVM.updateVisibleLogs(from: [l1, l2], searchTextContent: { $0.message }, normalizedLevel: { $0 }, levelFilter: { _ in .info })
+        #expect(logVM.visibleLogs.isEmpty && logVM.hasActiveFilters)
+        logVM.resetFilters()
+        logVM.togglePause(currentLogs: [l1, l2])
+        logVM.updateVisibleLogs(from: [l1, l2], searchTextContent: { $0.message }, normalizedLevel: { $0 }, levelFilter: { _ in .info })
+        #expect(logVM.visibleLogs.count == 2)
+    }
+
+    @Test func rulesGroupExpansionAutoExpandsWhenFilteringAndRestoresManualState() {
+        var state = RulesGroupExpansionState()
+        #expect(!state.isExpanded("PROXY", isFiltering: false))
+        state.toggle("DIRECT", isFiltering: false)
+        #expect(state.isExpanded("DIRECT", isFiltering: false))
+        #expect(!state.isExpanded("PROXY", isFiltering: false))
+
+        // Filtering auto-expands every matched policy group
+        #expect(state.isExpanded("PROXY", isFiltering: true))
+        #expect(state.isExpanded("DIRECT", isFiltering: true))
+
+        // User can still manually collapse a group during filtering
+        state.toggle("PROXY", isFiltering: true)
+        #expect(!state.isExpanded("PROXY", isFiltering: true))
+
+        // Clearing filters restores manual state without polluting manualExpanded
+        state.resetFilterOverrides()
+        #expect(!state.isExpanded("PROXY", isFiltering: false))
+        #expect(state.isExpanded("DIRECT", isFiltering: false))
+    }
 }

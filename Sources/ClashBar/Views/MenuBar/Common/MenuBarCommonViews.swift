@@ -264,6 +264,18 @@ extension TranslatingView {
         case .stopped: self.nativeSecondaryLabel
         }
     }
+
+    func filterTextField(_ placeholder: String, text: Binding<String>) -> some View {
+        self.filterTextField(placeholder, text: text, clearLabel: self.tr("ui.action.clear_search"))
+    }
+
+    func filterTextField(
+        _ placeholder: String,
+        text: Binding<String>,
+        focus: FocusState<Bool>.Binding) -> some View
+    {
+        self.filterTextField(placeholder, text: text, focus: focus, clearLabel: self.tr("ui.action.clear_search"))
+    }
 }
 
 extension View {
@@ -422,13 +434,54 @@ extension View {
         .appSectionCard(opaque: true)
     }
 
-    func filterTextField(_ placeholder: String, text: Binding<String>) -> some View {
-        HStack(spacing: T.space6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+    func filterTextField(
+        _ placeholder: String,
+        text: Binding<String>,
+        clearLabel: String? = nil) -> some View
+    {
+        self.filterTextFieldContainer(clearLabel: clearLabel, text: text) {
             TextField(placeholder, text: text)
                 .textFieldStyle(.plain)
                 .foregroundStyle(self.nativePrimaryLabel)
                 .accessibilityLabel(placeholder)
+        }
+    }
+
+    func filterTextField(
+        _ placeholder: String,
+        text: Binding<String>,
+        focus: FocusState<Bool>.Binding,
+        clearLabel: String? = nil) -> some View
+    {
+        self.filterTextFieldContainer(clearLabel: clearLabel, text: text) {
+            TextField(placeholder, text: text)
+                .textFieldStyle(.plain)
+                .foregroundStyle(self.nativePrimaryLabel)
+                .focused(focus)
+                .accessibilityLabel(placeholder)
+        }
+    }
+
+    private func filterTextFieldContainer(
+        clearLabel: String?,
+        text: Binding<String>,
+        @ViewBuilder field: () -> some View) -> some View
+    {
+        HStack(spacing: T.space6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            field()
+            if !text.wrappedValue.isEmpty {
+                Button {
+                    text.wrappedValue = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.app(size: T.FontSize.callout))
+                        .foregroundStyle(self.nativeTertiaryLabel)
+                }
+                .buttonStyle(.plain)
+                .help(clearLabel ?? "Clear")
+                .accessibilityLabel(clearLabel ?? "Clear")
+            }
         }
         .font(.app(size: T.FontSize.callout))
         .padding(T.space8)
@@ -441,6 +494,24 @@ extension View {
             .foregroundStyle(self.nativeSecondaryLabel)
             .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .appSectionCard(padding: T.space12)
+    }
+
+    func emptyFilterCard(
+        _ text: String,
+        resetTitle: String,
+        onReset: @escaping () -> Void) -> some View
+    {
+        HStack(spacing: T.space8) {
+            Text(text)
+                .font(.app(size: T.FontSize.body, weight: .regular))
+                .foregroundStyle(self.nativeSecondaryLabel)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(resetTitle, action: onReset)
+                .appBorderedButtonStyle()
+                .controlSize(.small)
+        }
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+        .appSectionCard(padding: T.space12)
     }
 
     func fractionSummaryBadge(current: Int, total: Int) -> some View {
@@ -953,6 +1024,7 @@ private struct NativeContextMenuOverlay: NSViewRepresentable {
 }
 
 final class NativeContextMenuView: NSView {
+    @MainActor static var isTrackingContextMenu = false
     fileprivate var itemsProvider: @MainActor () -> [CompactMenuItem] = { [] }
 
     static func isContextClick(_ type: NSEvent.EventType, modifiers: NSEvent.ModifierFlags) -> Bool {
@@ -980,6 +1052,8 @@ final class NativeContextMenuView: NSView {
     private func presentMenu(with event: NSEvent) {
         let compactMenu = CompactMenu(items: self.itemsProvider())
         guard compactMenu.menu.numberOfItems > 0 else { return }
+        Self.isTrackingContextMenu = true
+        defer { Self.isTrackingContextMenu = false }
         withExtendedLifetime(compactMenu) {
             NSMenu.popUpContextMenu(compactMenu.menu, with: event, for: self)
         }

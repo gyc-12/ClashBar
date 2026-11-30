@@ -10,7 +10,12 @@ struct RulesTabView: TranslatingView {
     @AppStorage("clashbar.rules.group_by_policy.v1") private var storedGroupByPolicy = false
     @State private var hoveredRuleKey: String?
     @State private var hoveredGroupPolicy: String?
-    @State private var expandedPolicies: Set<String> = []
+    @State private var groupExpansion = RulesGroupExpansionState()
+    @FocusState private var isSearchFocused: Bool
+
+    private var hasActiveFilters: Bool {
+        self.viewModel.hasActiveFilters || !self.appViewModel.ruleNavigationIDs.isEmpty
+    }
 
     private var runtimeNavigation: Bool {
         !self.appViewModel.isRemoteTarget && self.appViewModel.ruleNavigationIDs.contains { $0.hasPrefix("runtime:") }
@@ -54,17 +59,21 @@ struct RulesTabView: TranslatingView {
         }
         .onChange(of: self.appViewModel.nativeRuleDocument) { _ in self.refreshData() }
         .onChange(of: self.appViewModel.selectedConfigName) { _ in self.appViewModel.refreshNativeRuleDocument(); self.refreshData() }
-        .onChange(of: self.viewModel.customOnly) { _ in self.refreshData() }
+        .onChange(of: self.viewModel.customOnly) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
         .onChange(of: self.proxyStore.ruleItems) { _ in self.refreshData() }
         .onChange(of: self.proxyStore.ruleProviders) { _ in self.refreshData() }
-        .onChange(of: self.viewModel.filterText) { _ in self.refreshData() }
-        .onChange(of: self.viewModel.typeFilter) { _ in self.refreshData() }
-        .onChange(of: self.viewModel.policyFilter) { _ in self.refreshData() }
+        .onChange(of: self.viewModel.filterText) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
+        .onChange(of: self.viewModel.typeFilter) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
+        .onChange(of: self.viewModel.policyFilter) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
         .onChange(of: self.viewModel.groupByPolicy) { _ in self.refreshData() }
         .onChange(of: self.viewModel.sortByHits) { _ in self.refreshData() }
         .onChange(of: self.appViewModel.ruleNavigationIDs) { _ in
+            self.groupExpansion.resetFilterOverrides()
             if !self.appViewModel.ruleNavigationIDs.isEmpty { self.resetNavigationFilters() }
             self.refreshData()
+        }
+        .onChange(of: self.appViewModel.searchFocusRequestID) { _ in
+            self.isSearchFocused = true
         }
     }
 
@@ -170,7 +179,10 @@ struct RulesTabView: TranslatingView {
             }
 
             HStack(spacing: T.space6) {
-                self.filterTextField(self.tr("ui.placeholder.filter_rule"), text: self.$viewModel.filterText)
+                self.filterTextField(
+                    self.tr("ui.placeholder.filter_rule"),
+                    text: self.$viewModel.filterText,
+                    focus: self.$isSearchFocused)
                 self.rulesPolicyMenu
                 if !self.appViewModel.isRemoteTarget && !self.runtimeNavigation {
                     Picker(self.tr("ui.native_rule.source"), selection: self.$viewModel.customOnly) {
@@ -215,14 +227,33 @@ struct RulesTabView: TranslatingView {
         .help(self.tr("ui.rules.group.toggle"))
     }
 
+    @ViewBuilder
     var rulesEmptyState: some View {
-        let key = self.appViewModel.displayedRuleItems.isEmpty ? "ui.empty.rules" : "ui.empty.rules.no_match"
-        return Text(self.tr(key))
-            .font(.app(size: T.FontSize.body, weight: .regular))
-            .foregroundStyle(nativeSecondaryLabel)
+        if self.hasActiveFilters, !self.appViewModel.displayedRuleItems.isEmpty {
+            HStack(spacing: T.space8) {
+                Text(self.tr("ui.empty.rules.no_match"))
+                    .font(.app(size: T.FontSize.body, weight: .regular))
+                    .foregroundStyle(nativeSecondaryLabel)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(self.tr("ui.action.reset_filters")) {
+                    self.viewModel.resetFilters()
+                    self.appViewModel.ruleNavigationIDs = []
+                }
+                .appBorderedButtonStyle()
+                .controlSize(.small)
+            }
             .padding(.horizontal, T.space4)
             .padding(.vertical, T.space8)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .center)
+        } else {
+            let key = self.appViewModel.displayedRuleItems.isEmpty ? "ui.empty.rules" : "ui.empty.rules.no_match"
+            Text(self.tr(key))
+                .font(.app(size: T.FontSize.body, weight: .regular))
+                .foregroundStyle(nativeSecondaryLabel)
+                .padding(.horizontal, T.space4)
+                .padding(.vertical, T.space8)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .topLeading)
+        }
     }
 
     func flatRulesList(visibleRules: [RuleItem], providerLookup: [String: ProviderDetail]) -> some View {
@@ -238,13 +269,14 @@ struct RulesTabView: TranslatingView {
     }
 
     func groupedRulesList(groups: [RuleGroup], providerLookup: [String: ProviderDetail]) -> some View {
-        VStack(spacing: 0) {
+        let isFiltering = self.hasActiveFilters
+        return VStack(spacing: 0) {
             ForEach(groups) { group in
-                self.policyGroupHeader(group)
+                self.policyGroupHeader(group, isFiltering: isFiltering)
 
                 self.hairline
 
-                if self.expandedPolicies.contains(group.policy) {
+                if self.groupExpansion.isExpanded(group.policy, isFiltering: isFiltering) {
                     ForEach(group.rules) { rule in
                         self.rulesRow(
                             rule: rule,
@@ -259,13 +291,13 @@ struct RulesTabView: TranslatingView {
         }
     }
 
-    func policyGroupHeader(_ group: RuleGroup) -> some View {
-        let expanded = self.expandedPolicies.contains(group.policy)
+    func policyGroupHeader(_ group: RuleGroup, isFiltering: Bool) -> some View {
+        let expanded = self.groupExpansion.isExpanded(group.policy, isFiltering: isFiltering)
         let hovered = self.hoveredGroupPolicy == group.policy
         let name = group.policy.trimmedNonEmpty ?? self.tr("ui.common.na")
 
         return Button {
-            self.toggleGroup(group.policy)
+            self.groupExpansion.toggle(group.policy, isFiltering: isFiltering)
         } label: {
             HStack(spacing: 0) {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
@@ -297,12 +329,6 @@ struct RulesTabView: TranslatingView {
             current: self.hoveredGroupPolicy, target: group.policy, isHovering: $0) }
     }
 
-    private func toggleGroup(_ policy: String) {
-        if !self.expandedPolicies.insert(policy).inserted {
-            self.expandedPolicies.remove(policy)
-        }
-    }
-
     func rulesStatChip(title: String, value: String) -> some View {
         HStack(spacing: T.space4) {
             Text(title.uppercased())
@@ -319,19 +345,26 @@ struct RulesTabView: TranslatingView {
     var rulesRefreshButton: some View {
         self.compactTopIcon(
             "arrow.clockwise",
-            label: self.tr("ui.action.refresh"),
+            label: self.tr("ui.rules.refresh_help"),
             toneOverride: nativeInfo,
             isLoading: self.proxyStore.isRuleProvidersRefreshing)
         {
             self.appViewModel.refreshNativeRuleDocument()
             if self.appViewModel.isRuntimeRunning { await self.appViewModel.refreshProvidersAndRules() }
         }
-        .help(self.tr("ui.action.refresh"))
+        .help(self.tr("ui.rules.refresh_help"))
         .opacity(self.proxyStore.isRuleProvidersRefreshing ? 0.6 : 1)
-        .contextMenu {
-            Button(self.tr("ui.diagnostics.update_rule_providers")) {
-                Task { await self.appViewModel.refreshRuleProviders() }
-            }.disabled(!self.appViewModel.isRuntimeRunning)
+        .nativeContextMenu {
+            let model = self.appViewModel
+            return [
+                .action(
+                    model.tr("ui.diagnostics.update_rule_providers"),
+                    isDisabled: !model.isRuntimeRunning,
+                    symbol: "arrow.triangle.2.circlepath")
+                {
+                    Task { await model.refreshRuleProviders() }
+                },
+            ]
         }
     }
 

@@ -123,3 +123,16 @@ TUN 协议栈菜单保持 10pt 等宽文本与小箭头、独立点击热区、�
 预览目录：`.build/ui-preview-ports/`。`scrolled-system-{zh-Hans,en}-{light,dark}.png` 默认仅显示混合端口；`scrolled-system-http-…` 同时显示独立 HTTP 7891，摘要仅提示 SOCKS 共用 7890；`scrolled-system-expanded-…` 中两个共用提示、透明代理说明、两个未启用提示以及下方维护操作均完整可见。
 
 预览使用隔离夹具和假核心，未启动或操作用户核心。减少透明度沿用已存在的实色卡片背景；未切换用户系统外观设置或手动调用 VoiceOver。
+
+## High & Medium Priority Interaction Polish
+
+2026-11-30，集中落地七项高、中优先级交互优化：统一 Sheet 外部点击关闭拦截（覆盖全部模态弹窗）、剩余三处 SwiftUI `.contextMenu` 全量迁移为 `.nativeContextMenu` 并在右键菜单跟踪期间保护附属弹窗、策略组节点超 12 个时顶部固定搜索框与自动定位选中节点、共用 `filterTextField` 一键清空与三页空筛选态「重置筛选」、连接与日志页「暂停 / 恢复实时刷新」冻结快照、规则页分组模式筛选自动展开与原状态恢复，以及状态栏右键快捷菜单与面板 `Esc` / `⌘1`–`⌘5` / `⌘F` 快捷键。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，0 个编译警告 |
+| `swift test --filter NativePanelPresentationTests` | 31 项通过，含 6 项新增测试：外部点击拦截、面板快捷键路由、状态栏快捷菜单、大策略组节点搜索与面板尺寸、连接/日志暂停冻结快照、规则分组筛选自动展开与恢复；双语键与格式参数检查通过 |
+| `swift test` | 23 个套件共 120 项：全部通过（可选真实核心与预览测试按环境跳过），0 失败 |
+| `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
+| CodeGraph | 已同步 13 个变更文件，索引 `.codegraph/` 保持忽略 |
+| 残余 `.contextMenu` 检查 | `Sources/ClashBar/Views/` 中为 0 处 |

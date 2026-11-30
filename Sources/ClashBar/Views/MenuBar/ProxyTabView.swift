@@ -269,46 +269,51 @@ struct ConfigSwitcherMenu: TranslatingView {
         } onRefresh: {
             Task { await self.appViewModel.refreshRemoteConfigFile(named: context.name) }
         }
-        .contextMenu {
-            if let currentSSID = context.currentSSID {
-                Button(
-                    context.isCurrentSSIDBound
-                        ? self.tr("ui.quick.ssid.unbind_current_named", currentSSID)
-                        : self.tr("ui.quick.ssid.bind_current_named", currentSSID))
-                {
-                    self.appViewModel.toggleCurrentSSIDBinding(for: context.name)
-                }
-            } else if context.showsPermissionAction {
-                Button(self.tr("ui.quick.ssid.request_permission")) {
-                    self.appViewModel.refreshSSIDStrategyState(requestAuthorizationIfNeeded: true)
-                }
-            }
-
-            ForEach(context.boundSSIDs, id: \.self) { ssid in
-                Button(self.tr("ui.quick.ssid.unbind_named", ssid)) {
-                    self.appViewModel.removeSSIDStrategyBinding(ssid: ssid)
-                }
-            }
-
-            if context.showsSSIDActions {
-                Divider()
-            }
-
-            if let urlString = context.remoteSubscriptionURL {
-                Button(self.tr("ui.action.copy_subscription_url")) {
-                    self.appViewModel.copyTextToPasteboard(urlString)
-                }
-            }
-
-            if context.showsSSIDActions || context.showsRemoteCopyAction {
-                Divider()
-            }
-            Button(role: .destructive) {
-                Task { await self.appViewModel.deleteConfigFile(named: context.name) }
-            } label: {
-                Text(self.tr("ui.action.delete"))
-            }
+        .nativeContextMenu {
+            self.configMenuItemContextMenu(for: context)
         }
+    }
+
+    private func configMenuItemContextMenu(for context: ConfigMenuItemContext) -> [CompactMenuItem] {
+        let model = self.appViewModel
+        var items: [CompactMenuItem] = []
+
+        if let currentSSID = context.currentSSID {
+            items.append(.action(
+                context.isCurrentSSIDBound
+                    ? self.tr("ui.quick.ssid.unbind_current_named", currentSSID)
+                    : self.tr("ui.quick.ssid.bind_current_named", currentSSID),
+                symbol: "wifi")
+            {
+                model.toggleCurrentSSIDBinding(for: context.name)
+            })
+        } else if context.showsPermissionAction {
+            items.append(.action(self.tr("ui.quick.ssid.request_permission"), symbol: "wifi") {
+                model.refreshSSIDStrategyState(requestAuthorizationIfNeeded: true)
+            })
+        }
+
+        for ssid in context.boundSSIDs {
+            items.append(.action(self.tr("ui.quick.ssid.unbind_named", ssid), symbol: "wifi.slash") {
+                model.removeSSIDStrategyBinding(ssid: ssid)
+            })
+        }
+
+        if context.showsSSIDActions {
+            items.append(.separator)
+        }
+
+        if let urlString = context.remoteSubscriptionURL {
+            items.append(.action(self.tr("ui.action.copy_subscription_url"), symbol: "doc.on.doc") {
+                model.copyTextToPasteboard(urlString)
+            })
+            items.append(.separator)
+        }
+
+        items.append(.action(self.tr("ui.action.delete"), role: .destructive, symbol: "trash") {
+            Task { await model.deleteConfigFile(named: context.name) }
+        })
+        return items
     }
 
     var body: some View {

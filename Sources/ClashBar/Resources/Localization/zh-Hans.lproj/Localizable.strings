@@ -716,3 +716,14 @@
 "ui.connections.close_all_menu" = "断开全部连接…";
 "ui.connections.close_all_confirm_title" = "断开全部活跃连接？";
 "ui.connections.close_all_confirm_message" = "将关闭当前 %@ 核心上的全部活跃网络连接。";
+"ui.action.open_panel" = "打开面板";
+"ui.action.clear_search" = "清空搜索";
+"ui.action.reset_filters" = "重置筛选";
+"ui.action.pause_refresh" = "暂停实时刷新";
+"ui.action.resume_refresh" = "恢复实时刷新";
+"ui.action.paused" = "已暂停";
+"ui.groups.search_nodes" = "搜索节点或类型";
+"ui.empty.nodes.no_match" = "未找到匹配的节点";
+"ui.empty.connections.no_match" = "当前筛选无匹配连接";
+"ui.empty.logs.no_match" = "当前筛选无匹配日志";
+"ui.rules.refresh_help" = "刷新规则（右键可更新所有规则集）";

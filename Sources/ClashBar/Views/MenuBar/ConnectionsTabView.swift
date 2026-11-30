@@ -13,6 +13,7 @@ struct ConnectionsTabView: TranslatingView {
         ConnectionsSortOption.default.rawValue
     @StateObject private var viewModel = ConnectionsViewModel()
     @State private var confirmCloseAll = false
+    @FocusState private var isSearchFocused: Bool
 
     private enum ConnectionsLayout {
         static let topLineSpacing: CGFloat = T.space2
@@ -38,7 +39,19 @@ struct ConnectionsTabView: TranslatingView {
         return LazyVStack(alignment: .leading, spacing: T.space8, pinnedViews: [.sectionHeaders]) {
             Section {
                 if connections.isEmpty {
-                    emptyCard(self.tr("ui.empty.connections"))
+                    if self.viewModel.hasActiveFilters,
+                       !(self.viewModel.isPaused ? (self.viewModel.pausedTotalCount ?? 0) == 0 : self.connectionsStore.connections.isEmpty)
+                    {
+                        self.emptyFilterCard(
+                            self.tr("ui.empty.connections.no_match"),
+                            resetTitle: self.tr("ui.action.reset_filters"))
+                        {
+                            self.viewModel.resetFilters()
+                            self.storedTransportFilterRawValue = ConnectionsTransportFilter.all.rawValue
+                        }
+                    } else {
+                        emptyCard(self.tr("ui.empty.connections"))
+                    }
                 } else {
                     LazyVStack(spacing: 0) {
                         SeparatedForEach(data: connections, id: \.id, separator: nativeSeparator.opacity(0.4)) { conn in
@@ -59,9 +72,15 @@ struct ConnectionsTabView: TranslatingView {
         .onChange(of: self.viewModel.filterText) { _ in self.refreshData() }
         .onChange(of: self.viewModel.transportFilter) { _ in self.refreshData() }
         .onChange(of: self.viewModel.sortOption) { _ in self.refreshData() }
+        .onChange(of: self.viewModel.isPaused) { _ in self.refreshData() }
+        .onChange(of: self.appViewModel.searchFocusRequestID) { _ in
+            self.isSearchFocused = true
+        }
         .alert(self.tr("ui.connections.close_all_confirm_title"), isPresented: self.$confirmCloseAll) {
             Button(self.tr("ui.action.cancel"), role: .cancel) {}
             Button(self.tr("ui.action.close_all"), role: .destructive) {
+                self.viewModel.clearPausedSnapshot()
+                self.refreshData()
                 Task { await self.appViewModel.closeAllConnections() }
             }
         } message: {
@@ -105,16 +124,32 @@ struct ConnectionsTabView: TranslatingView {
     }
 
     var connectionsControlCard: some View {
-        self.tabControlCard {
+        let totalSource = self.viewModel.pausedTotalCount ?? self.connectionsStore.connections.count
+        return self.tabControlCard {
             HStack(spacing: T.space6) {
                 self.connectionsFilterMenu
                 self.connectionsSortMenu
 
                 Spacer(minLength: 0)
 
+                if self.viewModel.isPaused {
+                    SemanticTag(text: self.tr("ui.action.paused"), tint: self.nativeWarning, monospaced: false)
+                }
+
                 self.fractionSummaryBadge(
                     current: self.viewModel.visibleConnections.count,
-                    total: min(self.connectionsStore.connections.count, 120))
+                    total: min(totalSource, 120))
+
+                self.compactIconButton(
+                    symbol: self.viewModel.isPaused ? "play.fill" : "pause.fill",
+                    label: self.tr(self.viewModel.isPaused ? "ui.action.resume_refresh" : "ui.action.pause_refresh"),
+                    tint: (self.viewModel.isPaused ? self.nativeWarning : self.nativeInfo).opacity(T.Opacity.solid),
+                    baseTint: self.viewModel.isPaused ? self.nativeWarning.opacity(T.Opacity.solid) : self.nativeSecondaryLabel,
+                    size: T.compactRowHeight,
+                    fontSize: T.FontSize.caption)
+                {
+                    self.viewModel.togglePause(currentConnections: self.connectionsStore.connections)
+                }
 
                 self.compactIconMenu(
                     symbol: "ellipsis.circle",
@@ -126,17 +161,22 @@ struct ConnectionsTabView: TranslatingView {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            self.filterTextField(self.tr("ui.placeholder.filter_connection"), text: self.$viewModel.filterText)
+            self.filterTextField(
+                self.tr("ui.placeholder.filter_connection"),
+                text: self.$viewModel.filterText,
+                focus: self.$isSearchFocused)
         }
     }
 
     private var connectionsMenuItems: [CompactMenuItem] {
-        let hasFilter = !self.viewModel.filterText.trimmed.isEmpty || self.viewModel.transportFilter != .all
+        let hasFilter = self.viewModel.hasActiveFilters
         let filteredIDs = self.viewModel.visibleConnections.map(\.id)
         var items: [CompactMenuItem] = []
 
         if hasFilter, !filteredIDs.isEmpty {
             items.append(.action(self.tr("ui.connections.close_filtered", filteredIDs.count)) {
+                self.viewModel.removePausedConnections(ids: Set(filteredIDs))
+                self.refreshData()
                 Task { await self.appViewModel.closeConnections(ids: filteredIDs) }
             })
         }
@@ -278,6 +318,8 @@ struct ConnectionsTabView: TranslatingView {
         self.compactAsyncIconButton(symbol: "xmark", label: self.tr("ui.action.close_connection"),
                                     tint: self.nativeCritical, role: .destructive, size: 20,
                                     fontSize: T.FontSize.caption, isRevealed: hovered) {
+            self.viewModel.removePausedConnections(ids: [id])
+            self.refreshData()
             await self.appViewModel.closeConnection(id: id)
         }
     }
@@ -300,6 +342,8 @@ struct ConnectionsTabView: TranslatingView {
         items += QuickRuleContextMenu.menuItems(targets: QuickRuleTarget.from(connection: conn), appViewModel: model)
         items.append(.separator)
         items.append(.action(model.tr("ui.action.close_connection"), role: .destructive, symbol: "xmark.circle") {
+            self.viewModel.removePausedConnections(ids: [conn.id])
+            self.refreshData()
             Task { await model.closeConnection(id: conn.id) }
         })
         if let host = model.resolvedConnectionHost(for: conn) {

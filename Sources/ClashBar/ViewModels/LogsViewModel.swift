@@ -6,9 +6,40 @@ final class LogsViewModel: ObservableObject {
     @Published var selectedSources: Set<AppLogSource> = []
     @Published var selectedLevels: Set<LogLevelFilter> = []
     @Published var searchText: String = ""
+    @Published private(set) var isPaused: Bool = false
     @Published private(set) var visibleLogs: [AppErrorLogEntry] = []
+    private var pausedLogs: [AppErrorLogEntry]?
 
     init() {}
+
+    var hasActiveFilters: Bool {
+        !self.searchText.trimmed.isEmpty || !self.selectedSources.isEmpty || !self.selectedLevels.isEmpty
+    }
+
+    var pausedTotalCount: Int? {
+        self.isPaused ? self.pausedLogs?.count : nil
+    }
+
+    func togglePause(currentLogs: [AppErrorLogEntry]) {
+        if self.isPaused {
+            self.isPaused = false
+            self.pausedLogs = nil
+        } else {
+            self.isPaused = true
+            self.pausedLogs = currentLogs
+        }
+    }
+
+    func clearPausedSnapshot() {
+        guard self.isPaused else { return }
+        self.pausedLogs = []
+    }
+
+    func resetFilters() {
+        self.searchText = ""
+        self.selectedSources = []
+        self.selectedLevels = []
+    }
 
     func toggleSource(_ source: AppLogSource) {
         self.toggleSelection(source, selection: &self.selectedSources)
@@ -24,7 +55,8 @@ final class LogsViewModel: ObservableObject {
         normalizedLevel: @escaping (String) -> String,
         levelFilter: @escaping (String) -> LogLevelFilter)
     {
-        let source = logs.prefix(120)
+        let activeSource = self.isPaused ? (self.pausedLogs ?? []) : logs
+        let source = activeSource.prefix(120)
         let trimmedKeyword = self.searchText.trimmed
         let isShowingAllSources = self.selectedSources.isEmpty
         let isShowingAllLevels = self.selectedLevels.isEmpty
