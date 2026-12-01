@@ -128,12 +128,11 @@ struct RulesTabView: TranslatingView {
             && self.sourceItems.contains { $0.nativeEntry != nil }
         let showsPolicyColumn = !self.viewModel.groupByPolicy || showsEditColumn
 
-        return VStack(spacing: T.space8) {
-            self.tabControlCard {
-                self.rulesFilterControls
-            }
+        return self.tabControlCard {
+            self.rulesFilterControls
+            Divider().opacity(0.45)
             HStack(spacing: 0) {
-                Color.clear.frame(width: 24)
+                Color.clear.frame(width: 22)
                 Text(self.tr("ui.rules.column.target_type"))
                     .frame(width: showsPolicyColumn ? 132 : 132 + 90 + T.space6, alignment: .leading)
                     .padding(.trailing, T.space6)
@@ -146,10 +145,7 @@ struct RulesTabView: TranslatingView {
                 }
             }
             .font(.app(size: T.FontSize.caption, weight: .medium)).foregroundStyle(.secondary)
-            .padding(.horizontal, T.space8)
-            .padding(.bottom, T.space4)
         }
-        .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: T.cardCornerRadius))
     }
 
     private var hairline: some View {
@@ -191,18 +187,20 @@ struct RulesTabView: TranslatingView {
             }
 
             HStack(spacing: T.space6) {
-                self.filterTextField(
-                    self.tr("ui.placeholder.filter_rule"),
-                    text: self.$viewModel.filterText,
-                    focus: self.$isSearchFocused)
                 self.rulesPolicyMenu
+                Spacer(minLength: 0)
                 if !self.appViewModel.isRemoteTarget && !self.runtimeNavigation {
                     Picker(self.tr("ui.native_rule.source"), selection: self.$viewModel.customOnly) {
                         Text(self.tr("ui.native_rule.all")).tag(false)
                         Text(self.tr("ui.native_rule.custom_short")).tag(true)
-                    }.labelsHidden().controlSize(.small).frame(width: 84)
+                    }.labelsHidden().controlSize(.small).frame(width: 92)
                 }
             }
+
+            self.filterTextField(
+                self.tr("ui.placeholder.filter_rule"),
+                text: self.$viewModel.filterText,
+                focus: self.$isSearchFocused)
         }
     }
 

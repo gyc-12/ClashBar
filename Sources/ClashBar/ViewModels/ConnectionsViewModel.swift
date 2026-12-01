@@ -24,6 +24,19 @@ enum ConnectionsTransportFilter: String, CaseIterable, Identifiable {
         }
     }
 
+    var compactTitleKey: String {
+        switch self {
+        case .all:
+            "ui.network.filter.transport.all.short"
+        case .tcp:
+            "ui.network.filter.transport.tcp.short"
+        case .udp:
+            "ui.network.filter.transport.udp.short"
+        case .other:
+            "ui.network.filter.transport.other.short"
+        }
+    }
+
     func matches(_ network: String?) -> Bool {
         let normalized = network.trimmedOrEmpty.lowercased()
 
@@ -66,6 +79,23 @@ enum ConnectionsSortOption: String, CaseIterable, Identifiable {
             "ui.network.sort.download_desc"
         case .totalDesc:
             "ui.network.sort.total_desc"
+        }
+    }
+
+    var compactTitleKey: String {
+        switch self {
+        case .default:
+            "ui.network.sort.default.short"
+        case .newest:
+            "ui.network.sort.newest.short"
+        case .oldest:
+            "ui.network.sort.oldest.short"
+        case .uploadDesc:
+            "ui.network.sort.upload_desc.short"
+        case .downloadDesc:
+            "ui.network.sort.download_desc.short"
+        case .totalDesc:
+            "ui.network.sort.total_desc.short"
         }
     }
 }

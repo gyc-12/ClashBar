@@ -195,7 +195,7 @@ extension ProxyTabView {
                     }
                 }
                 .padding(.leading, T.rowLeadingIcon + T.space6)
-                .padding(.trailing, T.rowLeadingIcon + T.space6)
+                .padding(.trailing, T.space2)
             }
         }
         .padding(.horizontal, rowHorizontalPadding)

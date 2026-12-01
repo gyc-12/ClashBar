@@ -148,3 +148,16 @@ TUN 协议栈菜单保持 10pt 等宽文本与小箭头、独立点击热区、�
 | `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
 | CodeGraph | 已同步最新变更，索引 `.codegraph/` 保持忽略 |
 | 本地安装包 | `dist/ClashBar-0.3.7-apple-silicon-local-239.dmg`（`BUILD_NUMBER=239`，复用内置 `mihomo.gz`，SHA-256 校验通过） |
+
+## Pixel-Level UI Audit Refinements
+
+2026-12-01，基于实际渲染预览图目视核对并修复 5 项像素级 UI 细节：规则页搜索框独占一行完整展示中英文占位符，并将列头并入吸顶 `tabControlCard` 消除双层圆角套壳；代理提供者订阅用量条与右侧操作区右缘对齐；连接页协议与排序按钮使用紧凑标签消除英文截断，放宽时钟/代理链图标间距并将行尾关闭按钮改为悬停浮层使左右留白对称、完整展示 `streaming.example.com` 等较长域名；设置页开关/菜单行支持 `showsDivider` 消除远程模式核心设置卡片末行多余底线。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` & Release 构建 | 通过，0 个编译警告 |
+| `swift test` | 23 个套件共 123 项全部通过（含中英文双语键与格式参数校验），0 失败 |
+| `CLASHBAR_TEST_RENDER_DIR=.build/ui-audit-after swift test --filter NativePanelVisualTests` | 2 项通过；目视对比规则、连接、代理页中英文浅深色渲染图确认全部 5 项视觉瑕疵已消除 |
+| `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
+| CodeGraph | 已同步 6 个变更文件，索引 `.codegraph/` 保持忽略 |
+| 本地安装包 | `dist/ClashBar-0.3.7-apple-silicon-local-240.dmg`（`BUILD_NUMBER=240`，复用内置 `mihomo.gz`，SHA-256 校验通过） |

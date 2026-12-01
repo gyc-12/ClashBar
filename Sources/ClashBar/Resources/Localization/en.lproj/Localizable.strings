@@ -745,3 +745,13 @@
 "ui.machine.test_failed" = "Connection failed: %@";
 "ui.banner.copied.logs" = "%d log entries";
 "ui.banner.copied.subscription_url" = "Subscription URL";
+"ui.network.filter.transport.all.short" = "All";
+"ui.network.filter.transport.tcp.short" = "TCP";
+"ui.network.filter.transport.udp.short" = "UDP";
+"ui.network.filter.transport.other.short" = "Other";
+"ui.network.sort.default.short" = "Default";
+"ui.network.sort.newest.short" = "Newest";
+"ui.network.sort.oldest.short" = "Oldest";
+"ui.network.sort.upload_desc.short" = "Upload ↓";
+"ui.network.sort.download_desc.short" = "Download ↓";
+"ui.network.sort.total_desc.short" = "Total ↓";

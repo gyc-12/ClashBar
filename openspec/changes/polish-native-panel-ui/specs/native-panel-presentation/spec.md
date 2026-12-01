@@ -118,7 +118,11 @@ The app SHALL 为列表搜索框提供一键清空与空态重置筛选，为连
 #### Scenario: Auto-expand matched groups in grouped rules view
 - **WHEN** 规则页处于「按策略分组」模式且存在搜索或筛选条件
 - **THEN** 自动展开当前命中的策略分组并允许手动折叠；清空筛选后恢复用户原有的手动展开状态
-- **AND** 规则表头与数据列按是否显示策略列及编辑操作对齐
+- **AND** 规则搜索框独占一行完整展示占位符，筛选控件与列头位于同一吸顶卡片内且列头与数据列对齐
+
+#### Scenario: Visual alignment across proxy providers, connections, and settings
+- **WHEN** 用户在中文或英文界面查看代理提供者用量条、连接列表与设置页核心卡片
+- **THEN** 代理提供者用量与进度条右侧与操作区右缘对齐；连接页协议与排序按钮使用紧凑标签避免英文截断，行内图标与文字留有清晰间距，关闭按钮仅在悬停/聚焦时浮层显示以保持左右对称；设置页卡片末行不残留多余底部分隔线
 
 #### Scenario: Click-to-open settings popovers and unsaved exceptions feedback
 - **WHEN** 用户鼠标划过设置页下拉选项或顶部机器切换控件，或修改系统代理绕过列表尚未保存

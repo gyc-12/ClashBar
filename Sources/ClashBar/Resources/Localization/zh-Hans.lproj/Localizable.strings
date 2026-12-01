@@ -745,3 +745,13 @@
 "ui.machine.test_failed" = "连接失败：%@";
 "ui.banner.copied.logs" = "%d 条日志";
 "ui.banner.copied.subscription_url" = "订阅链接";
+"ui.network.filter.transport.all.short" = "全部";
+"ui.network.filter.transport.tcp.short" = "TCP";
+"ui.network.filter.transport.udp.short" = "UDP";
+"ui.network.filter.transport.other.short" = "其他";
+"ui.network.sort.default.short" = "默认";
+"ui.network.sort.newest.short" = "最新";
+"ui.network.sort.oldest.short" = "最早";
+"ui.network.sort.upload_desc.short" = "上传 ↓";
+"ui.network.sort.download_desc.short" = "下载 ↓";
+"ui.network.sort.total_desc.short" = "总流量 ↓";

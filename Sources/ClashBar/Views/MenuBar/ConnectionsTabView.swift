@@ -27,8 +27,7 @@ struct ConnectionsTabView: TranslatingView {
                 - (T.panelInset * 2)
                 - (T.space4 * 4)
                 - T.rowLeadingIcon
-                - (T.space6 * 2)
-                - 20
+                - T.space6
     }
 
     private static var textWidthCache: [String: CGFloat] = [:]
@@ -222,6 +221,7 @@ struct ConnectionsTabView: TranslatingView {
             symbol: "line.3.horizontal.decrease.circle",
             helpText: self.tr("ui.network.filter.transport"),
             optionTitle: { self.tr($0.titleKey) },
+            selectionTitle: { self.tr($0.compactTitleKey) },
             onSelect: { self.selectTransportFilter($0) }))
     }
 
@@ -232,6 +232,7 @@ struct ConnectionsTabView: TranslatingView {
             symbol: "arrow.up.arrow.down",
             helpText: self.tr("ui.network.sort.label"),
             optionTitle: { self.tr($0.titleKey) },
+            selectionTitle: { self.tr($0.compactTitleKey) },
             onSelect: { self.selectSortOption($0) }))
     }
 
@@ -266,12 +267,14 @@ struct ConnectionsTabView: TranslatingView {
                 self.connectionsChainsLine(parts: self.connectionChainsParts(conn.chains))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            self.connectionRowCloseButton(id: conn.id, hovered: hovered)
         }
         .padding(.horizontal, T.space4)
         .padding(.vertical, T.space8)
         .background(nativeHoverRowBackground(hovered))
+        .overlay(alignment: .trailing) {
+            self.connectionRowCloseButton(id: conn.id, hovered: hovered)
+                .padding(.trailing, T.space4)
+        }
         .contentShape(Rectangle())
         .onTapGesture { self.appViewModel.connectionDetailContext = conn }
         .onHover { self.viewModel.hoveredConnectionID = self.nextHovered(
@@ -341,12 +344,15 @@ struct ConnectionsTabView: TranslatingView {
 
     private func connectionRowCloseButton(id: String, hovered: Bool) -> some View {
         self.compactAsyncIconButton(symbol: "xmark", label: self.tr("ui.action.close_connection"),
-                                    tint: self.nativeCritical, role: .destructive, size: 20,
+                                    tint: self.nativeCritical, role: .destructive, size: 22,
                                     fontSize: T.FontSize.caption, isRevealed: hovered) {
             self.viewModel.removePausedConnections(ids: [id])
             self.refreshData()
             await self.appViewModel.closeConnection(id: id)
         }
+        .background(
+            hovered ? Color(nsColor: .controlBackgroundColor).opacity(0.92) : .clear,
+            in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
     }
 
     private func connectionRowContextMenu(_ conn: ConnectionSummary) -> [CompactMenuItem] {
@@ -388,7 +394,7 @@ struct ConnectionsTabView: TranslatingView {
         symbolColor: Color = .secondary,
         textColor: Color = .secondary,
         fallback: String? = nil,
-        spacing: CGFloat = T.space2,
+        spacing: CGFloat = T.space4,
         truncation: Text.TruncationMode = .middle,
         width: CGFloat) -> some View
     {
@@ -398,7 +404,7 @@ struct ConnectionsTabView: TranslatingView {
             Image(systemName: symbol)
                 .font(.app(size: T.FontSize.caption, weight: .semibold))
                 .foregroundStyle(symbolColor)
-                .frame(width: 10, alignment: .leading)
+                .frame(width: 11, alignment: .leading)
             Text(renderedText)
                 .font(.appMono(size: T.FontSize.caption))
                 .foregroundStyle(textColor)
@@ -429,11 +435,11 @@ struct ConnectionsTabView: TranslatingView {
         let chainText = parts.joined(separator: " > ")
         let displayText = parts.isEmpty ? self.tr("ui.common.na") : chainText
 
-        return HStack(spacing: T.space2) {
+        return HStack(spacing: T.space4) {
             Image(systemName: "point.3.connected.trianglepath.dotted")
                 .font(.app(size: T.FontSize.caption, weight: .semibold))
                 .foregroundStyle(nativeSecondaryLabel)
-                .frame(width: 10, alignment: .leading)
+                .frame(width: 11, alignment: .leading)
 
             Text(displayText)
                 .font(.app(size: T.FontSize.caption, weight: .regular))

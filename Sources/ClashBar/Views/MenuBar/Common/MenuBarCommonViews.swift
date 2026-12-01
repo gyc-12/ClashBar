@@ -47,6 +47,7 @@ struct CompactSelectionMenuConfiguration<Option: Hashable & Identifiable> {
     let symbol: String
     let helpText: String
     let optionTitle: (Option) -> String
+    var selectionTitle: ((Option) -> String)? = nil
     let onSelect: (Option) -> Void
 }
 
@@ -656,7 +657,7 @@ extension View {
                 }
             }
         } label: {
-            Label(configuration.optionTitle(configuration.selection), systemImage: configuration.symbol)
+            Label((configuration.selectionTitle ?? configuration.optionTitle)(configuration.selection), systemImage: configuration.symbol)
                 .font(.app(size: T.FontSize.caption, weight: .medium))
                 .lineLimit(1)
         }

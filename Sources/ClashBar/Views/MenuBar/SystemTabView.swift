@@ -201,7 +201,8 @@ struct SystemTabView: TranslatingView {
         _ title: String,
         symbol: String,
         isOn: Binding<Bool>,
-        isDisabled: Bool = false) -> some View
+        isDisabled: Bool = false,
+        showsDivider: Bool = true) -> some View
     {
         HStack(spacing: T.space8) {
             self.settingsRowLabel(symbol: symbol, title: title)
@@ -214,7 +215,11 @@ struct SystemTabView: TranslatingView {
                 .disabled(isDisabled)
         }
         .menuRowPadding(vertical: T.space6)
-        .overlay(alignment: .bottom) { Divider().opacity(0.4).padding(.leading, 30) }
+        .overlay(alignment: .bottom) {
+            if showsDivider {
+                Divider().opacity(0.4).padding(.leading, 30)
+            }
+        }
     }
 
     func settingsMenuRow(
@@ -223,6 +228,7 @@ struct SystemTabView: TranslatingView {
         valueText: String,
         controlWidth: CGFloat? = nil,
         popoverWidth: CGFloat? = nil,
+        showsDivider: Bool = true,
         @ViewBuilder options: @escaping (_ dismiss: @escaping () -> Void) -> some View) -> some View
     {
         let resolvedControlWidth = controlWidth ?? self.settingsMenuControlWidth
@@ -251,7 +257,11 @@ struct SystemTabView: TranslatingView {
             .controlSize(.small)
         }
         .menuRowPadding(vertical: T.space6)
-        .overlay(alignment: .bottom) { Divider().opacity(0.4).padding(.leading, 30) }
+        .overlay(alignment: .bottom) {
+            if showsDivider {
+                Divider().opacity(0.4).padding(.leading, 30)
+            }
+        }
     }
 
     private func settingsSelectionRow(
@@ -635,7 +645,8 @@ struct SystemTabView: TranslatingView {
                         item.title,
                         symbol: item.symbol,
                         isOn: item.isOn,
-                        isDisabled: self.appViewModel.isCoreSettingSyncing)
+                        isDisabled: self.appViewModel.isCoreSettingSyncing,
+                        showsDivider: !isRemote || item.id != coreToggleItems.last?.id)
                 }
                 if !isRemote {
                     self.nativeDNSIPv6Row
