@@ -12,10 +12,47 @@ struct SystemFeedbackState: Equatable {
     let symbol: String
 }
 
+enum GeoUpdateActionState: Equatable {
+    case ready
+    case updating
+    case succeeded
+    case failed
+
+    var titleKey: String {
+        switch self {
+        case .ready:
+            "ui.action.check_geo_update"
+        case .updating:
+            "ui.action.geo_updating"
+        case .succeeded:
+            "ui.action.geo_updated"
+        case .failed:
+            "ui.action.geo_update_failed"
+        }
+    }
+
+    var isFeedback: Bool {
+        self == .succeeded || self == .failed
+    }
+}
+
 @MainActor
 enum SystemTabViewModel {
     static func maintenanceActionEnabled(session: AppViewModel) -> Bool {
         session.isRemoteTarget || session.processManager.isRunning || session.statusText.lowercased() == "running"
+    }
+
+    static func geoUpdateActionState(for state: GeoUpdateState) -> GeoUpdateActionState {
+        switch state {
+        case .idle:
+            .ready
+        case .updating:
+            .updating
+        case .succeeded:
+            .succeeded
+        case .failed:
+            .failed
+        }
     }
 
     static func feedbackState(session: AppViewModel) -> SystemFeedbackState? {

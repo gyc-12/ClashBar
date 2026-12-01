@@ -171,6 +171,94 @@ struct NativePanelPresentationTests {
     }
 
     @MainActor
+    @Test func maintenanceRowsExposeAllNativeSettingsActions() {
+        let kinds = MaintenanceRowKind.allCases
+        #expect(kinds.map(\.titleKey) == [
+            "ui.action.flush_fakeip_cache",
+            "ui.action.flush_dns_cache",
+            "ui.action.update_geo_database",
+            "ui.action.open_core_directory",
+        ])
+        #expect(kinds.map(\.symbol) == [
+            "externaldrive.badge.minus",
+            "network.badge.shield.half.filled",
+            "arrow.down.circle",
+            "folder",
+        ])
+        #expect(kinds.map(\.showsDivider) == [true, true, true, false])
+
+        for state in [GeoUpdateState.idle, .updating, .succeeded, .failed(message: "offline")] {
+            let presentation = SystemTabViewModel.geoUpdateActionState(for: state)
+            #expect(!L10n.t(presentation.titleKey, language: .zhHans).isEmpty)
+            #expect(!L10n.t(presentation.titleKey, language: .en).isEmpty)
+        }
+        #expect(SystemTabViewModel.geoUpdateActionState(for: .idle).titleKey == "ui.action.check_geo_update")
+        #expect(SystemTabViewModel.geoUpdateActionState(for: .updating).titleKey == "ui.action.geo_updating")
+        #expect(SystemTabViewModel.geoUpdateActionState(for: .succeeded).titleKey == "ui.action.geo_updated")
+        #expect(SystemTabViewModel.geoUpdateActionState(for: .failed(message: "offline")).titleKey ==
+            "ui.action.geo_update_failed")
+    }
+
+    @Test func configManagementRowsExposeCompactNativeActions() {
+        let kinds = ConfigManagementRowKind.allCases
+        #expect(kinds.map(\.titleKey) == [
+            "ui.quick.import_local_config",
+            "ui.quick.configs.import_link",
+            "ui.quick.reload_config_list",
+            "ui.quick.update_remote_configs",
+        ])
+        #expect(kinds.map(\.symbol) == [
+            "square.and.arrow.down",
+            "link.badge.plus",
+            "arrow.clockwise",
+            "arrow.triangle.2.circlepath",
+        ])
+        #expect(kinds.map(\.trailingSymbol) == [
+            "chevron.right",
+            "chevron.right",
+            "arrow.clockwise",
+            "arrow.triangle.2.circlepath",
+        ])
+        #expect(kinds.map(\.showsDivider) == [true, true, true, false])
+        #expect(L10n.t("ui.action.clean", language: .zhHans) == "清理")
+        #expect(L10n.t("ui.action.clean", language: .en) == "Flush")
+        #expect(L10n.t("ui.common.finder", language: .zhHans) == "访达")
+        #expect(L10n.t("ui.common.finder", language: .en) == "Finder")
+    }
+
+    @MainActor
+    @Test func nativeActionRowsStayCompactAtPanelWidth() {
+        let maintenanceRow = MaintenanceActionRow(
+            title: "Flush DNS Cache",
+            symbol: "network.badge.shield.half.filled",
+            tint: .teal,
+            isEnabled: true,
+            showsDivider: true)
+        {} trailing: {
+            MaintenancePillLabel(text: "Flush", tint: .secondary, usesNeutralFill: true)
+        }
+        let configRow = ConfigManagementActionRow(
+            title: "Import Local Config",
+            symbol: "square.and.arrow.down",
+            tint: .blue,
+            trailingSymbol: "chevron.right",
+            showsDivider: true)
+        {}
+
+        func height(of row: some View) -> CGFloat {
+            let host = NSHostingView(rootView: row.frame(width: MenuBarLayoutTokens.contentWidth - 20))
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+
+        let maintenanceHeight = height(of: maintenanceRow)
+        let configHeight = height(of: configRow)
+        #expect(maintenanceHeight >= 31 && maintenanceHeight <= 36)
+        #expect(configHeight >= 30 && configHeight <= 32.5)
+    }
+
+    @MainActor
     @Test func attachedMenuFitsRequestedOuterBoundsIncludingPadding() {
         let host = NSHostingView(rootView: AttachedPopoverSurface(width: 320, maxHeight: 180) {
             VStack {

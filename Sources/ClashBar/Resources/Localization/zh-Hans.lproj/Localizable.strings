@@ -50,6 +50,11 @@
 "ui.action.flush_fakeip_cache" = "清理 FakeIP 缓存";
 "ui.action.flush_dns_cache" = "清理 DNS 缓存";
 "ui.action.open_core_directory" = "打开内核目录";
+"ui.action.clean" = "清理";
+"ui.action.check_geo_update" = "检查更新";
+"ui.action.geo_updating" = "更新中";
+"ui.action.geo_updated" = "已更新";
+"ui.action.geo_update_failed" = "更新失败";
 "ui.action.enable_tun" = "开启 TUN 模式";
 "ui.action.disable_tun" = "关闭 TUN 模式";
 "ui.action.upgrade_core" = "升级 Core";
@@ -92,6 +97,7 @@
 "ui.quick.configs.wifi" = "Wi-Fi 自动切换";
 "ui.quick.configs.location_permission" = "定位权限：%@";
 "ui.quick.configs.import_link" = "导入订阅链接";
+"ui.common.finder" = "访达";
 "ui.quick.configs.remote_section" = "远程配置";
 "ui.quick.remote.url_label" = "订阅链接";
 "ui.quick.remote.url_placeholder" = "https://example.com/config.yaml";

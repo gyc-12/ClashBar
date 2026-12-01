@@ -48,6 +48,11 @@
 "ui.action.flush_fakeip_cache" = "Flush FakeIP Cache";
 "ui.action.flush_dns_cache" = "Flush DNS Cache";
 "ui.action.open_core_directory" = "Open Core Directory";
+"ui.action.clean" = "Flush";
+"ui.action.check_geo_update" = "Update";
+"ui.action.geo_updating" = "Updating";
+"ui.action.geo_updated" = "Updated";
+"ui.action.geo_update_failed" = "Failed";
 "ui.action.enable_tun" = "Enable TUN Mode";
 "ui.action.disable_tun" = "Disable TUN Mode";
 "ui.action.upgrade_core" = "Upgrade Core";
@@ -90,6 +95,7 @@
 "ui.quick.configs.wifi" = "Wi-Fi Auto Switch";
 "ui.quick.configs.location_permission" = "Location access: %@";
 "ui.quick.configs.import_link" = "Import Link";
+"ui.common.finder" = "Finder";
 "ui.quick.configs.remote_section" = "Remote Configs";
 "ui.quick.remote.url_label" = "Subscription URL";
 "ui.quick.remote.url_placeholder" = "https://example.com/config.yaml";

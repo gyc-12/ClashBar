@@ -3,6 +3,131 @@ import SwiftUI
 // swiftlint:disable:next type_name
 private typealias T = MenuBarLayoutTokens
 
+enum ConfigManagementRowKind: CaseIterable {
+    case importLocalConfig
+    case importSubscriptionLink
+    case reloadConfigList
+    case updateRemoteConfigs
+
+    var titleKey: String {
+        switch self {
+        case .importLocalConfig:
+            "ui.quick.import_local_config"
+        case .importSubscriptionLink:
+            "ui.quick.configs.import_link"
+        case .reloadConfigList:
+            "ui.quick.reload_config_list"
+        case .updateRemoteConfigs:
+            "ui.quick.update_remote_configs"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .importLocalConfig:
+            "square.and.arrow.down"
+        case .importSubscriptionLink:
+            "link.badge.plus"
+        case .reloadConfigList:
+            "arrow.clockwise"
+        case .updateRemoteConfigs:
+            "arrow.triangle.2.circlepath"
+        }
+    }
+
+    var trailingSymbol: String {
+        switch self {
+        case .importLocalConfig, .importSubscriptionLink:
+            "chevron.right"
+        case .reloadConfigList:
+            "arrow.clockwise"
+        case .updateRemoteConfigs:
+            "arrow.triangle.2.circlepath"
+        }
+    }
+
+    var showsDivider: Bool {
+        self != .updateRemoteConfigs
+    }
+}
+
+struct ConfigManagementActionRow: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let trailingSymbol: String
+    let showsDivider: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: self.action) {
+            HStack(spacing: T.space6) {
+                IconBadge(symbol: self.symbol, tint: self.tint, size: 20)
+                Text(self.title)
+                    .font(.app(size: T.FontSize.body, weight: .medium))
+                    .foregroundStyle(nativePrimaryLabel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: T.space4)
+                Image(systemName: self.trailingSymbol)
+                    .font(.app(size: T.FontSize.caption, weight: .semibold))
+                    .foregroundStyle(nativeTertiaryLabel)
+            }
+            .padding(.horizontal, T.space4)
+            .frame(minHeight: 32)
+            .contentShape(Rectangle())
+            .background(nativeHoverRowBackground(self.isHovered))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .overlay(alignment: .bottom) {
+            if self.showsDivider {
+                Divider().opacity(0.4).padding(.leading, 30)
+            }
+        }
+        .accessibilityLabel(self.title)
+    }
+}
+
+struct FinderBadgeButton: View {
+    let title: String
+    let help: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: self.action) {
+            HStack(spacing: T.space4) {
+                Image(systemName: "folder")
+                Text(self.title)
+                Image(systemName: "arrow.up.forward")
+            }
+            .font(.app(size: T.FontSize.caption, weight: .medium))
+            .foregroundStyle(nativeSecondaryLabel)
+            .lineLimit(1)
+            .padding(.horizontal, T.space6)
+            .padding(.vertical, T.space2)
+            .background {
+                Capsule(style: .continuous)
+                    .fill(nativeBadgeFill)
+                    .overlay {
+                        Capsule(style: .continuous)
+                            .fill(nativeHoverFill.opacity(self.isHovered ? 0.10 : 0))
+                    }
+            }
+            .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .help(self.help)
+        .accessibilityLabel(self.accessibilityLabel)
+    }
+}
+
 struct ProxyTabView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @EnvironmentObject var proxyStore: ProxyStore
@@ -341,21 +466,58 @@ struct ConfigSwitcherMenu: TranslatingView {
             configSection("ui.quick.configs.remote_section", items: contexts.filter(\.isRemote))
             VStack(alignment: .leading, spacing: T.space4) {
                 AppSectionHeader(tr("ui.quick.configs.manage")) {
-                    Button {
+                    FinderBadgeButton(
+                        title: tr("ui.common.finder"),
+                        help: tr("ui.quick.show_in_finder"),
+                        accessibilityLabel: tr("ui.quick.show_in_finder"))
+                    {
                         dismiss()
                         appViewModel.showSelectedConfigInFinder()
-                    } label: {
-                        Label(tr("ui.quick.show_in_finder"), systemImage: "folder").font(.app(size: T.FontSize.subheadline))
-                    }.buttonStyle(.link)
-                }
-                Grid(alignment: .leading, horizontalSpacing: T.space6, verticalSpacing: T.space6) {
-                    GridRow {
-                        actionButton("ui.quick.import_local_config", symbol: "square.and.arrow.down") { appViewModel.importLocalConfigFile() }
-                        actionButton("ui.quick.configs.import_link", symbol: "link.badge.plus") { Task { await appViewModel.importRemoteConfigFile() } }
                     }
-                    GridRow {
-                        actionButton("ui.quick.reload_config_list", symbol: "arrow.clockwise") { appViewModel.reloadConfigFileList() }
-                        actionButton("ui.quick.update_remote_configs", symbol: "arrow.triangle.2.circlepath") { Task { await appViewModel.updateAllRemoteConfigFiles() } }
+                }
+                VStack(spacing: 0) {
+                    ConfigManagementActionRow(
+                        title: tr(ConfigManagementRowKind.importLocalConfig.titleKey),
+                        symbol: ConfigManagementRowKind.importLocalConfig.symbol,
+                        tint: nativeInfo,
+                        trailingSymbol: ConfigManagementRowKind.importLocalConfig.trailingSymbol,
+                        showsDivider: ConfigManagementRowKind.importLocalConfig.showsDivider)
+                    {
+                        dismiss()
+                        appViewModel.importLocalConfigFile()
+                    }
+
+                    ConfigManagementActionRow(
+                        title: tr(ConfigManagementRowKind.importSubscriptionLink.titleKey),
+                        symbol: ConfigManagementRowKind.importSubscriptionLink.symbol,
+                        tint: nativePurple,
+                        trailingSymbol: ConfigManagementRowKind.importSubscriptionLink.trailingSymbol,
+                        showsDivider: ConfigManagementRowKind.importSubscriptionLink.showsDivider)
+                    {
+                        dismiss()
+                        Task { await appViewModel.importRemoteConfigFile() }
+                    }
+
+                    ConfigManagementActionRow(
+                        title: tr(ConfigManagementRowKind.reloadConfigList.titleKey),
+                        symbol: ConfigManagementRowKind.reloadConfigList.symbol,
+                        tint: nativeTeal,
+                        trailingSymbol: ConfigManagementRowKind.reloadConfigList.trailingSymbol,
+                        showsDivider: ConfigManagementRowKind.reloadConfigList.showsDivider)
+                    {
+                        dismiss()
+                        appViewModel.reloadConfigFileList()
+                    }
+
+                    ConfigManagementActionRow(
+                        title: tr(ConfigManagementRowKind.updateRemoteConfigs.titleKey),
+                        symbol: ConfigManagementRowKind.updateRemoteConfigs.symbol,
+                        tint: nativePositive,
+                        trailingSymbol: ConfigManagementRowKind.updateRemoteConfigs.trailingSymbol,
+                        showsDivider: ConfigManagementRowKind.updateRemoteConfigs.showsDivider)
+                    {
+                        dismiss()
+                        Task { await appViewModel.updateAllRemoteConfigFiles() }
                     }
                 }
             }.appSectionCard(padding: T.space8)
@@ -382,14 +544,6 @@ struct ConfigSwitcherMenu: TranslatingView {
         }
     }
 
-    private func actionButton(_ key: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button { dismiss(); action() } label: {
-            HStack(spacing: T.space6) {
-                Image(systemName: symbol).foregroundStyle(nativeSecondaryLabel).frame(width: T.rowLeadingIcon)
-                Text(tr(key)).font(.app(size: T.FontSize.callout)).lineLimit(2)
-            }.frame(maxWidth: .infinity, minHeight: T.compactRowHeight, alignment: .leading)
-        }.appBorderedButtonStyle()
-    }
 }
 
 extension ProxyTabView {

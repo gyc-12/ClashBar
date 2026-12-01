@@ -161,3 +161,21 @@ TUN 协议栈菜单保持 10pt 等宽文本与小箭头、独立点击热区、�
 | `make spec-check`、`git diff --check` | 10 个变更全部通过严格校验，无空白错误 |
 | CodeGraph | 已同步 6 个变更文件，索引 `.codegraph/` 保持忽略 |
 | 本地安装包 | `dist/ClashBar-0.3.7-apple-silicon-local-240.dmg`（`BUILD_NUMBER=240`，复用内置 `mihomo.gz`，SHA-256 校验通过） |
+
+## Native Settings Action Lists
+
+2026-12-01，按方案 A 将系统维护卡片与配置管理卡片改为原生设置列表行。维护卡片使用四条 IconBadge 整行操作，Geo 胶囊覆盖默认、更新中、成功和失败状态，Finder 操作始终可用。配置管理卡片使用四条 32pt 整行操作，标题栏 Finder 链接改为带悬停提亮的浅色胶囊。两组行均使用独立 `@State` 悬停态、整行 plain button 点击热区和从 30pt 起始的缩进分隔线，尾行不显示分隔线。
+
+| 检查 | 结果 |
+| --- | --- |
+| `swift build` | 通过，0 个编译警告 |
+| `swift test --filter NativePanelPresentationTests` | 37 项通过；新增维护/配置动作元数据、Geo 四态、双语键及 31–32pt 行高回归 |
+| `swift test` | 23 个套件共 126 项通过，可选真实核心与预览测试按环境跳过，0 失败 |
+| `CLASHBAR_TEST_RENDER_DIR=.build/ui-preview-native-settings-rows swift test --filter NativePanelVisualTests` | 2 项通过，导出并核对维护卡片与配置管理卡片的中英文浅深色 PNG |
+| `make spec-check` | 10 个变更全部通过严格校验 |
+| CodeGraph | 已同步 5 个变更文件，核对 `SystemTabView`、`ConfigSwitcherMenu`、`MaintenanceActionRow` 与 `ConfigManagementActionRow` 影响，`.codegraph/` 保持忽略 |
+| `git diff --check` | 通过 |
+| 本地安装包 | `dist/ClashBar-0.3.7-apple-silicon-local-241.dmg`，22 MiB，arm64，版本 0.3.7（241） |
+| SHA-256 | `9889ba47927d3dcba701cbd361a9b7218376952b83afac2919bbf5b7fe0082c7`，`shasum -a 256 -c` 与 `hdiutil verify` 均通过 |
+
+预览位于 `.build/ui-preview-native-settings-rows/`。维护卡片中四条操作、尾行无分隔线、Geo 默认胶囊和 Finder 外部跳转提示正常，配置管理卡片中标题栏 Finder 胶囊和四条紧凑操作对齐。未启动或操作用户正在运行的 mihomo 核心。复用 `dist/preprocess/mihomo` 与 `dist/preprocess/ClashBar.icns`，包内图标哈希与预处理源一致，内置 `mihomo.gz` 通过 gzip 完整性检查。未提交 `.codegraph/`，未执行 `git commit` 或 `git push`。

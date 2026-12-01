@@ -13,6 +13,116 @@ private struct SettingsSelectionRowConfiguration<Option: Hashable> {
     let onSelect: (Option) -> Void
 }
 
+enum MaintenanceRowKind: CaseIterable {
+    case flushFakeIPCache
+    case flushDNSCache
+    case updateGeoDatabase
+    case openCoreDirectory
+
+    var titleKey: String {
+        switch self {
+        case .flushFakeIPCache:
+            "ui.action.flush_fakeip_cache"
+        case .flushDNSCache:
+            "ui.action.flush_dns_cache"
+        case .updateGeoDatabase:
+            "ui.action.update_geo_database"
+        case .openCoreDirectory:
+            "ui.action.open_core_directory"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .flushFakeIPCache:
+            "externaldrive.badge.minus"
+        case .flushDNSCache:
+            "network.badge.shield.half.filled"
+        case .updateGeoDatabase:
+            "arrow.down.circle"
+        case .openCoreDirectory:
+            "folder"
+        }
+    }
+
+    var showsDivider: Bool {
+        self != .openCoreDirectory
+    }
+}
+
+struct MaintenanceActionRow<Trailing: View>: View {
+    let title: String
+    let symbol: String
+    let tint: Color
+    let isEnabled: Bool
+    let showsDivider: Bool
+    let action: () -> Void
+    @ViewBuilder let trailing: () -> Trailing
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: self.action) {
+            HStack(spacing: T.space6) {
+                IconBadge(symbol: self.symbol, tint: self.tint, size: 20)
+                Text(self.title)
+                    .font(.app(size: T.FontSize.body, weight: .medium))
+                    .foregroundStyle(nativePrimaryLabel)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: T.space4)
+                self.trailing()
+            }
+            .menuRowPadding(vertical: T.space6)
+            .contentShape(Rectangle())
+            .background(nativeHoverRowBackground(self.isEnabled && self.isHovered))
+        }
+        .buttonStyle(.plain)
+        .disabled(!self.isEnabled)
+        .opacity(self.isEnabled ? 1 : 0.62)
+        .onHover { isHovered = self.isEnabled && $0 }
+        .overlay(alignment: .bottom) {
+            if self.showsDivider {
+                Divider().opacity(0.4).padding(.leading, 30)
+            }
+        }
+        .accessibilityLabel(self.title)
+    }
+}
+
+struct MaintenancePillLabel: View {
+    let text: String
+    let tint: Color
+    let symbol: String?
+    let usesNeutralFill: Bool
+
+    init(text: String, tint: Color, symbol: String? = nil, usesNeutralFill: Bool = false) {
+        self.text = text
+        self.tint = tint
+        self.symbol = symbol
+        self.usesNeutralFill = usesNeutralFill
+    }
+
+    var body: some View {
+        HStack(spacing: T.space4) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.app(size: T.FontSize.caption, weight: .semibold))
+            }
+            Text(self.text)
+        }
+        .font(.app(size: T.FontSize.caption, weight: .medium))
+        .foregroundStyle(self.tint)
+        .lineLimit(1)
+        .padding(.horizontal, T.space6)
+        .padding(.vertical, T.space2)
+        .background {
+            Capsule(style: .continuous)
+                .fill(self.usesNeutralFill ? nativeBadgeFill : self.tint.opacity(0.12))
+        }
+    }
+}
+
 struct SystemTabView: TranslatingView {
     enum ProxyCommandCopyTarget: Equatable {
         case local
@@ -319,25 +429,6 @@ struct SystemTabView: TranslatingView {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    func maintenanceActionButton(_ title: String, symbol: String, action: @escaping () async -> Void) -> some View {
-        Button {
-            Task { await action() }
-        } label: {
-            Label {
-                Text(title)
-                    .lineLimit(1)
-                    .multilineTextAlignment(.center)
-            } icon: {
-                Image(systemName: symbol)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-        }
-        .appBorderedButtonStyle()
-        .controlSize(.small)
-        .disabled(!self.maintenanceActionEnabled)
-        .opacity(self.maintenanceActionEnabled ? 1 : 0.62)
-    }
-
     func settingsFeedbackBanner(text: String, color: Color, symbol: String) -> some View {
         SheetNote(text: text, tint: color, symbol: symbol).appSectionCard()
     }
@@ -404,6 +495,28 @@ struct SystemTabView: TranslatingView {
         }
     }
 
+    private var geoUpdatePill: some View {
+        let state = SystemTabViewModel.geoUpdateActionState(for: self.appViewModel.geoUpdateState)
+
+        return MaintenancePillLabel(
+            text: self.tr(state.titleKey),
+            tint: state.isFeedback ? self.geoUpdateFeedbackColor : self.nativeInfo,
+            symbol: self.geoUpdateFeedbackSymbol)
+    }
+
+    private var geoUpdatingPill: some View {
+        HStack(spacing: T.space4) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(self.tr("ui.action.geo_updating"))
+        }
+        .font(.app(size: T.FontSize.caption, weight: .medium))
+        .foregroundStyle(self.nativeInfo)
+        .padding(.horizontal, T.space6)
+        .padding(.vertical, T.space2)
+        .background(self.nativeInfo.opacity(0.12), in: Capsule(style: .continuous))
+    }
+
     var isSystemProxyExceptionsSyncing: Bool {
         self.appViewModel.settingsSyncingKey == "system-proxy-exceptions"
     }
@@ -463,16 +576,6 @@ struct SystemTabView: TranslatingView {
                 self.tr("ui.settings.tcp_concurrent"),
                 "point.3.connected.trianglepath.dotted",
                 self.editableCoreSettingBinding(.tcpConcurrent)),
-        ]
-        let maintenanceActions: [(titleKey: String, symbol: String, action: @MainActor () async -> Void)] = [
-            (
-                "ui.action.flush_fakeip_cache",
-                "externaldrive.badge.minus",
-                { await self.appViewModel.flushFakeIPCache() }),
-            (
-                "ui.action.flush_dns_cache",
-                "network.badge.shield.half.filled",
-                { await self.appViewModel.flushDNSCache() }),
         ]
         let selectedLogLevel = self.appViewModel.stringValue(for: .logLevel)
         let systemProxyExceptionsTitle = isRemote
@@ -661,52 +764,69 @@ struct SystemTabView: TranslatingView {
                     self.tr("ui.section.maintenance"),
                     symbol: "wrench.and.screwdriver")
 
-                VStack(alignment: .leading, spacing: T.space4) {
-                    HStack(spacing: T.space6) {
-                        ForEach(maintenanceActions, id: \.titleKey) { item in
-                            self.maintenanceActionButton(self.tr(item.titleKey), symbol: item.symbol) {
-                                await item.action()
-                            }
-                        }
-                    }
+                MaintenanceActionRow(
+                    title: self.tr(MaintenanceRowKind.flushFakeIPCache.titleKey),
+                    symbol: MaintenanceRowKind.flushFakeIPCache.symbol,
+                    tint: self.nativeWarning,
+                    isEnabled: self.maintenanceActionEnabled,
+                    showsDivider: MaintenanceRowKind.flushFakeIPCache.showsDivider)
+                {
+                    Task { await self.appViewModel.flushFakeIPCache() }
+                } trailing: {
+                    MaintenancePillLabel(
+                        text: self.tr("ui.action.clean"),
+                        tint: self.nativeSecondaryLabel,
+                        usesNeutralFill: true)
+                }
 
-                    HStack(spacing: T.space6) {
-                        Button {
-                            Task { await self.appViewModel.upgradeGeo() }
-                        } label: {
-                            HStack(spacing: T.space4) {
-                                Group {
-                                    if self.appViewModel.isGeoUpdateInFlight {
-                                        ProgressView()
-                                            .controlSize(.mini)
-                                    } else if let symbol = self.geoUpdateFeedbackSymbol {
-                                        Image(systemName: symbol)
-                                            .foregroundStyle(self.geoUpdateFeedbackColor)
-                                    } else {
-                                        Image(systemName: "arrow.down.circle")
-                                    }
-                                }
-                                .frame(width: 16, height: 16)
-                                Text(self.tr("ui.action.update_geo_database"))
-                            }
-                            .frame(maxWidth: .infinity, alignment: .center)
-                        }
-                        .appBorderedButtonStyle()
-                        .controlSize(.small)
-                        .disabled(!self.geoUpdateActionEnabled)
-                        .opacity(self.geoUpdateActionEnabled ? 1 : 0.62)
+                MaintenanceActionRow(
+                    title: self.tr(MaintenanceRowKind.flushDNSCache.titleKey),
+                    symbol: MaintenanceRowKind.flushDNSCache.symbol,
+                    tint: self.nativeTeal,
+                    isEnabled: self.maintenanceActionEnabled,
+                    showsDivider: MaintenanceRowKind.flushDNSCache.showsDivider)
+                {
+                    Task { await self.appViewModel.flushDNSCache() }
+                } trailing: {
+                    MaintenancePillLabel(
+                        text: self.tr("ui.action.clean"),
+                        tint: self.nativeSecondaryLabel,
+                        usesNeutralFill: true)
+                }
 
-                        Button {
-                            self.appViewModel.showCoreDirectoryInFinder()
-                        } label: {
-                            Label(self.tr("ui.action.open_core_directory"), systemImage: "folder")
-                                .frame(maxWidth: .infinity, alignment: .center)
-                        }
-                        .appBorderedButtonStyle()
-                        .controlSize(.small)
+                MaintenanceActionRow(
+                    title: self.tr(MaintenanceRowKind.updateGeoDatabase.titleKey),
+                    symbol: MaintenanceRowKind.updateGeoDatabase.symbol,
+                    tint: self.nativeInfo,
+                    isEnabled: self.geoUpdateActionEnabled,
+                    showsDivider: MaintenanceRowKind.updateGeoDatabase.showsDivider)
+                {
+                    Task { await self.appViewModel.upgradeGeo() }
+                } trailing: {
+                    if self.appViewModel.isGeoUpdateInFlight {
+                        self.geoUpdatingPill
+                    } else {
+                        self.geoUpdatePill
                     }
                 }
-                .menuRowPadding(vertical: T.space4)
+
+                MaintenanceActionRow(
+                    title: self.tr(MaintenanceRowKind.openCoreDirectory.titleKey),
+                    symbol: MaintenanceRowKind.openCoreDirectory.symbol,
+                    tint: self.nativePurple,
+                    isEnabled: true,
+                    showsDivider: MaintenanceRowKind.openCoreDirectory.showsDivider)
+                {
+                    self.appViewModel.showCoreDirectoryInFinder()
+                } trailing: {
+                    HStack(spacing: T.space4) {
+                        Text(self.tr("ui.common.finder"))
+                        Image(systemName: "arrow.up.forward")
+                    }
+                    .font(.app(size: T.FontSize.caption, weight: .medium))
+                    .foregroundStyle(self.nativeSecondaryLabel)
+                    .lineLimit(1)
+                }
             }
             .appSectionCard()
         }

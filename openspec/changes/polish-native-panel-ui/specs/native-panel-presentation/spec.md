@@ -128,6 +128,24 @@ The app SHALL 为列表搜索框提供一键清空与空态重置筛选，为连
 - **WHEN** 用户鼠标划过设置页下拉选项或顶部机器切换控件，或修改系统代理绕过列表尚未保存
 - **THEN** 设置页与顶部下拉菜单仅在点击时展开，避免划过误触；系统代理绕过列表存在未保存变更时显示未保存提示并高亮保存按钮
 
+### Requirement: Native settings action lists
+The app SHALL 将系统维护和配置管理操作呈现为与 macOS 原生菜单栏面板一致的整行列表，并保留原有禁用、更新反馈和弹窗关闭语义。
+
+#### Scenario: Operate maintenance rows
+- **WHEN** 用户查看系统设置页的维护卡片
+- **THEN** 清理 FakeIP、清理 DNS、更新 Geo 数据库和打开内核目录分别显示为 IconBadge 加单行左对齐标题的整行按钮，行间使用从图标文字起点开始的缩进细分隔线，尾行不显示分隔线
+- **AND** 每个可用行在悬停时显示整行高亮，点击整个行热区触发对应动作。前三条清理和更新操作随核心可维护状态禁用，打开内核目录始终可用
+
+#### Scenario: Read Geo update state
+- **WHEN** 用户查看或触发 Geo 数据库更新
+- **THEN** 默认胶囊显示「检查更新 / Update」，更新中显示 mini ProgressView 与「更新中 / Updating」，完成后以绿色图标和「已更新 / Updated」反馈，失败后以红色图标和「更新失败 / Failed」反馈
+- **AND** 更新期间沿用既有动作禁用规则，反馈自动清除后恢复默认检查更新状态
+
+#### Scenario: Operate configuration management rows
+- **WHEN** 用户打开「切换配置」并查看配置管理卡片
+- **THEN** 标题栏的 Finder 入口使用 folder、访达 / Finder 与外部跳转图标组成的浅色胶囊，主体以四条约 30 至 32pt 的整行操作列出导入本地配置、导入订阅链接、刷新配置列表和更新订阅链接
+- **AND** 每行具备独立悬停高亮、缩进细分隔线和与原动作一致的弹窗关闭后执行顺序。前两条以右箭头提示后续弹窗，后两条显示对应刷新图标，尾行不显示分隔线
+
 ### Requirement: Proxy port disclosure
 The app SHALL 在设置页区分 HTTP / SOCKS5 共用的混合端口、独立 HTTP / SOCKS 端口与独立监听的透明代理端口，保留原生端口保存语义。
 
