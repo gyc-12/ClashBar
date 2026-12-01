@@ -1,3 +1,35 @@
+## v0.3.7
+
+![macOS](https://img.shields.io/badge/macOS-Supported-000000?style=flat-square&logo=apple) ![Version](https://img.shields.io/badge/Release-v0.3.7-10B981?style=flat-square) ![Core](https://img.shields.io/badge/Core-Mihomo-6366f1?style=flat-square)
+
+> 本次更新聚焦 **原生管理能力补完与菜单栏面板全面焕新**：在面板内完整落地分流规则管理、应用分流、代理提供商管理、策略组可视化编辑以及出口/DNS/AI 地区诊断面板；同时围绕原生 macOS 菜单栏交互体验进行了多轮深度打磨，包括面板快捷键（`Esc` / `⌘1~⌘5` / `⌘F`）、状态栏右键菜单、大策略组节点搜索、连接与日志实时刷新暂停、设置页混合/独立端口清晰分层、统一弹窗容器与点击式下拉菜单，以及规则/连接/提供者/设置页的像素级布局精修。
+
+### 📝 更新日志 (Changelog)
+
+**✨ 新增功能 (New Features)**
+
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **原生分流规则管理与应用分流**：新增规则页快捷添加、原位编辑与应用进程规则支持，提供规则命中统计与按策略分组筛选（筛选时自动展开分组并在清空后恢复原折叠态）。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **原生代理提供商管理与策略组编辑**：支持在面板内直接新增、重命名、编辑与启停代理提供商（保留配置注释并支持事务校验与失败回滚）；策略组编辑器支持新建/修改组类型、显式成员增删与排序、`use` 提供商绑定、`include-all-providers` 及带运行态节点实时预览的 `filter` / `exclude-filter` 正则校验。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **出口、DNS 与 AI 地区诊断面板**：新增代理 IPv4（含 ISP 归属）/ IPv6 出口检测、本机网卡 IPv6 检测、核心配置摘要、ChatGPT / Gemini / Claude 地区检测，以及任意域名的核心 `/dns/query`（A/AAAA）与按策略组连通性排查。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **原生 `dns.ipv6` 开关与测速链接预设**：设置页新增独立的 `dns.ipv6` 事务开关（不与顶层 `ipv6` 强绑定），并支持配置默认测速 URL（内置 `gstatic` 与 `Cloudflare` 预设）。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **面板快捷键、状态栏右键菜单与列表实时暂停**：新增面板内 `Esc`（逐层关闭弹窗/收起界面）、`⌘1~⌘5` 切换标签页与 `⌘F` 聚焦搜索，新增状态栏图标右键快捷菜单；连接与日志页支持暂停/恢复实时刷新（冻结快照并在控制卡内显示一键恢复提示条）。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **大策略组节点搜索与超时折叠**：大策略组侧边弹窗新增顶部搜索框、按需键焦与当前选中节点自动定位；支持将连续三次独立测速超时的节点默认折叠（保护当前选中节点与嵌套子组）。
+
+**🚀 优化改进 (Improvements)**
+
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **原生菜单栏面板首屏与代理开关精简**：节点页顶部收敛为紧凑单行速率条（流量波形图可在设置页自由开关），系统代理与 TUN 双列开关卡片精简为等高单排样式并增强开启态描边反馈，代理页连接数支持点击直达连接页。
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **设置页代理端口分层展示**：清晰区分混合共用端口与独立 HTTP/SOCKS5 及透明代理端口（默认折叠辅助端口组并展示摘要，以「共用 `<混合端口>`」与「未启用」替代裸数字 `0`，保存时仍保持 Mihomo 原生 `0` 语义）。
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **统一弹窗容器、点击式下拉与防误触反馈**：迁移远程机器管理至统一 `ModalSheetContainer` 并新增删除二次确认与测试连接；设置页下拉与头部机器切换改为点击式展开；连接页断开操作改为防误触菜单（支持仅断开筛选连接与全部断开确认），日志页补充清空确认、120 条上限提示与筛选结果复制；统一剪贴板复制提示与新建弹窗自动聚焦。
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **像素级排版与视觉细节打磨**：规则页搜索框独立成行并与列头合并进吸顶控制卡，消除占位文案截断与双层卡片缝隙；代理提供者订阅用量与进度条右侧对齐操作按钮；连接页筛选/排序按钮改用紧凑标签并将关闭按钮移至悬停浮层以保留整行宽度；远程模式设置卡片尾行隐藏多余分隔线；统一全站行内操作按钮热区与悬停态。
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **快捷键与嵌套策略组信息完善**：终端代理复制快捷键改为 `⇧⌘C` 以归还标准 `⌘C`；策略组二级节点菜单在嵌套策略组行直观展示类型胶囊与当前选中节点/解析链路。
+
+**🐞 修复问题 (Bug Fixes)**
+
+- ![Fix](https://img.shields.io/badge/Fix-EF4444?style=flat-square) **原生二级菜单与右键菜单失焦**：隔离代理页高频流量订阅，全量迁移原生 AppKit `NSMenu` 快照弹出并在菜单跟踪期间保护侧边弹窗，修复二级菜单与右键菜单点击失焦或提前收起的问题。
+- ![Fix](https://img.shields.io/badge/Fix-EF4444?style=flat-square) **AI 地区检测与资源打包兼容**：修复 Gemini 网页地区检测对新版对象格式标记的解析兼容，修复 SVG 策略组图标展示与 `package_app.sh` 对新版 SwiftPM 产物路径的适配。
+
+---
+
 ## v0.3.6
 
 ![macOS](https://img.shields.io/badge/macOS-Supported-000000?style=flat-square&logo=apple) ![Version](https://img.shields.io/badge/Release-v0.3.6-10B981?style=flat-square) ![Core](https://img.shields.io/badge/Core-Mihomo-6366f1?style=flat-square)

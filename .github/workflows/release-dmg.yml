@@ -264,6 +264,7 @@ jobs:
             dist/*.dmg.sha256
 
   update-formula:
+    if: github.repository == 'Sitoi/ClashBar'
     runs-on: ubuntu-latest
     needs: [prepare-version, release]
     permissions:
