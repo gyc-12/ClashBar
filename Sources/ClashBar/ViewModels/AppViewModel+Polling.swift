@@ -112,7 +112,7 @@ extension AppViewModel {
         }
     }
 
-    private func desiredDataAcquisitionPolicy(
+    func desiredDataAcquisitionPolicy(
         panelPresented: Bool,
         activeTab: RootTab) -> DataAcquisitionPolicy
     {
@@ -122,8 +122,8 @@ extension AppViewModel {
             return DataAcquisitionPolicy(
                 enableTrafficStream: trafficEnabled,
                 enableMemoryStream: false,
-                enableConnectionsStream: false,
-                connectionsIntervalMilliseconds: nil,
+                enableConnectionsStream: self.trafficStatisticsEnabled,
+                connectionsIntervalMilliseconds: self.trafficStatisticsEnabled ? 2500 : nil,
                 enableLogsStream: false,
                 mediumFrequencyIntervalNanoseconds: self.backgroundMediumFrequencyIntervalNanoseconds,
                 lowFrequencyIntervalNanoseconds: self.backgroundLowFrequencyIntervalNanoseconds)
@@ -137,14 +137,14 @@ extension AppViewModel {
         }
 
         let memoryEnabled = activeTab == .proxy
-        let connectionsEnabled = activeTab == .proxy || activeTab == .connections
+        let showsConnections = activeTab == .proxy || activeTab == .connections
         let logsEnabled = activeTab == .logs
 
         return DataAcquisitionPolicy(
             enableTrafficStream: trafficEnabled,
             enableMemoryStream: memoryEnabled,
-            enableConnectionsStream: connectionsEnabled,
-            connectionsIntervalMilliseconds: connectionsEnabled ? 1000 : nil,
+            enableConnectionsStream: showsConnections || self.trafficStatisticsEnabled,
+            connectionsIntervalMilliseconds: showsConnections ? 1000 : (self.trafficStatisticsEnabled ? 2500 : nil),
             enableLogsStream: logsEnabled,
             mediumFrequencyIntervalNanoseconds: self.foregroundMediumFrequencyIntervalNanoseconds,
             lowFrequencyIntervalNanoseconds: lowFrequencyInterval)
@@ -252,6 +252,7 @@ extension AppViewModel {
     }
 
     private func applyRuntimeConfigSnapshot(_ config: ConfigSnapshot) {
+        self.runtimeFindProcessMode = config.findProcessMode?.trimmed.lowercased()
         let remoteMode = normalizeMode(config.mode)
         if let remoteMode {
             currentMode = remoteMode
@@ -292,6 +293,7 @@ extension AppViewModel {
         proxyGroupDetailName = nil
         batchUnlockGroupName = nil
         showsSiteChecks = false
+        showsTrafficStatistics = false
         ruleNavigationIDs = []
         pendingConnectionRuleNavigation = false
         proxyNodeTypes = [:]
@@ -496,7 +498,7 @@ extension AppViewModel {
             cancelStream(.connections)
             return
         }
-        startConnectionsStream(intervalMilliseconds: policy.connectionsIntervalMilliseconds)
+        self.syncConnectionsStream(enabled: true, intervalMilliseconds: policy.connectionsIntervalMilliseconds)
     }
 
     func refreshSystemProxyStatus() async {

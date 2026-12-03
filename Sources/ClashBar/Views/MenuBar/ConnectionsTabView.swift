@@ -139,6 +139,12 @@ struct ConnectionsTabView: TranslatingView {
                         ? self.tr("ui.connections.limit_hint", totalSource)
                         : self.tr("ui.traffic.connections", totalSource))
 
+                self.compactIconButton(symbol: "chart.bar.xaxis", label: self.tr("ui.traffic_stats.title"),
+                                       tint: self.nativeInfo, size: T.compactRowHeight, fontSize: T.FontSize.caption)
+                {
+                    self.appViewModel.showsTrafficStatistics = true
+                }
+
                 self.compactIconButton(
                     symbol: self.viewModel.isPaused ? "play.fill" : "pause.fill",
                     label: self.tr(self.viewModel.isPaused ? "ui.action.resume_refresh" : "ui.action.pause_refresh"),

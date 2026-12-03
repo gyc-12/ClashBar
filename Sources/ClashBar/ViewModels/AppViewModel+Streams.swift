@@ -131,16 +131,27 @@ extension AppViewModel {
     }
 
     func startConnectionsStream(intervalMilliseconds: Int? = nil) {
-        self.startDecodableStream(
+        guard !self.isConfiguringConnectionTarget else { return }
+        let targetID = self.currentTrafficStatsTargetID
+        self.startStream(
             kind: .connections,
             makeWebSocket: {
                 try $0.makeWebSocketTask(for: .connections(interval: intervalMilliseconds))
             },
-            onDecoded: { [weak self] (snapshot: ConnectionsSnapshot) in
-                guard let self else { return }
-                self.applyConnectionsSnapshot(snapshot)
+            onPayload: { [weak self] payload in
+                guard let self, targetID == self.currentTrafficStatsTargetID else { return }
+                self.handleConnectionsPayload(payload, targetID: targetID)
             })
         currentConnectionsStreamIntervalMilliseconds = intervalMilliseconds
+    }
+
+    func handleConnectionsPayload(_ payload: Data, targetID: String) {
+        if self.trafficStatisticsEnabled {
+            self.trafficStatisticsCollector.enqueue(payload, targetID: targetID)
+        }
+        guard self.isPanelPresented, self.activeMenuTab == .proxy || self.activeMenuTab == .connections,
+              let snapshot = try? self.streamJSONDecoder.decode(ConnectionsSnapshot.self, from: payload) else { return }
+        self.applyConnectionsSnapshot(snapshot)
     }
 
     func startLogsStream() {

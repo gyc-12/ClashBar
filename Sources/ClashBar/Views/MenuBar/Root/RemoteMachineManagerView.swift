@@ -89,8 +89,14 @@ struct RemoteMachineManagerView: TranslatingView {
                 self.pendingDeleteMachine = nil
             }
             Button(self.tr("ui.action.delete"), role: .destructive) {
-                self.store.removeMachine(id: machine.id)
                 self.pendingDeleteMachine = nil
+                Task {
+                    if self.store.activeTargetID == machine.id {
+                        await self.appViewModel.switchToMachineTarget(.local)
+                        guard self.store.activeTargetID != machine.id else { return }
+                    }
+                    self.store.removeMachine(id: machine.id)
+                }
             }
         } message: { machine in
             Text(self.tr("ui.machine.delete_confirm_message", machine.name))

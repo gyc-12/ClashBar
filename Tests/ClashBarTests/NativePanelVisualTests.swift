@@ -8,6 +8,70 @@ import Testing
 @MainActor
 struct NativePanelVisualTests {
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CLASHBAR_TEST_RENDER_DIR"] != nil))
+    func renderTrafficStatisticsForVisualReview() async throws {
+        let root = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CLASHBAR_TEST_RENDER_DIR"]))
+        let directory = root.appendingPathComponent("traffic-statistics")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+        let url = model.workingDirectoryManager.rootDirectoryURL.appendingPathComponent("traffic-stats.sqlite")
+        let store = try TrafficStatisticsStore(databaseURL: url)
+        let now = Date()
+        let calendar = Calendar.current
+        let hours = TrafficStatisticsRange.day.bucketStarts(now: now, calendar: calendar)
+        let days = TrafficStatisticsRange.month.bucketStarts(now: now, calendar: calendar)
+        let sites = ["updates.example.com", "stream.example.com", "assets.example.com", "cdn.example.net", "api.example.net"]
+        let entries = (Array(days.dropLast(2)) + hours).enumerated().flatMap { offset, timestamp in
+            sites.enumerated().map { index, domain in
+                TrafficUsageEntry(key: .init(targetID: "local", bucketTimestamp: timestamp,
+                    appName: index < 3 ? "Safari" : (index == 3 ? "curl" : ""), domain: domain,
+                    outbound: index.isMultiple(of: 2) ? .proxy : .direct),
+                    appPath: index < 3 ? "/Applications/Safari.app" : (index == 3 ? "/usr/bin/curl" : ""),
+                    upload: Int64(329_500 * ((offset + index) % 11 + 2)),
+                    download: Int64(2_865_000 * ((offset * 7 + index) % 13 + 1)), connHits: 1)
+            }
+        }
+        try store.upsert(entries: entries, now: now)
+        try store.runMaintenance(now: now)
+        let size = CGSize(width: MenuBarLayoutTokens.Sheet.wideWidth, height: MenuBarLayoutTokens.Sheet.tallHeight)
+        for language in AppLanguage.allCases {
+            model.uiLanguage = language
+            for (appearance, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+                let suffix = "\(language.rawValue)-\(appearance).png"
+                try await self.renderTrafficSheet(TrafficStatisticsView(expandedName: "Safari"), model: model, size: size,
+                                scheme: scheme, path: directory.appendingPathComponent("day-apps-\(suffix)"))
+                try await self.renderTrafficSheet(TrafficStatisticsView(range: .month, dimension: .domains, expandedName: sites[3]), model: model,
+                                size: size, scheme: scheme, scrollOffset: 170, path: directory.appendingPathComponent("month-domains-\(suffix)"))
+            }
+        }
+    }
+
+    private func renderTrafficSheet(_ sheet: TrafficStatisticsView, model: AppViewModel, size: CGSize,
+                                    scheme: ColorScheme, scrollOffset: CGFloat = 0, path: URL) async throws {
+        let frame = CGRect(origin: .zero, size: size)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
+        defer { window.contentView = nil; window.close() }
+        let host = NSHostingView(rootView: sheet.environmentObject(model).environment(\.colorScheme, scheme))
+        window.contentView = host
+        host.frame = frame
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
+        if scrollOffset > 0, let scroll = self.scrollViews(in: host).first {
+            let limit = max(0, (scroll.documentView?.frame.height ?? 0) - scroll.contentSize.height)
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: min(scrollOffset, limit)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        try #require(bitmap.representation(using: .png, properties: [:])).write(to: path)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CLASHBAR_TEST_RENDER_DIR"] != nil))
     func renderConfigSwitcherForVisualReview() throws {
         let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CLASHBAR_TEST_RENDER_DIR"]))
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

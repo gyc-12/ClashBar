@@ -601,6 +601,10 @@ struct SystemTabView: TranslatingView {
                     self.tr("ui.settings.show_traffic_chart"),
                     symbol: "chart.xyaxis.line",
                     isOn: self.$showTrafficChart)
+                self.settingsToggleRow(
+                    self.tr("ui.traffic_stats.background"),
+                    symbol: "chart.bar.xaxis",
+                    isOn: self.$appViewModel.trafficStatisticsEnabled)
                 self.defaultTestURLSection
                 self.settingsSelectionRow(.init(
                     title: self.tr("ui.settings.menu_bar_style"),

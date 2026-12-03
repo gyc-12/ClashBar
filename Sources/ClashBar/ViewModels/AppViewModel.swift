@@ -19,6 +19,26 @@ final class AppViewModel: ObservableObject {
     var configuredExternalUIName: String?
 
     let trafficStore = TrafficStore()
+    let trafficStatisticsCollector: TrafficStatisticsCollector
+    @Published var trafficStatisticsEnabled: Bool {
+        didSet {
+            guard self.trafficStatisticsEnabled != oldValue else { return }
+            self.defaults.set(self.trafficStatisticsEnabled, forKey: Self.trafficStatisticsEnabledKey)
+            if !self.trafficStatisticsEnabled { self.trafficStatisticsCollector.reset() }
+            self.updateDataAcquisitionPolicy()
+        }
+    }
+    @Published var showsTrafficStatistics = false
+    var isConfiguringConnectionTarget = false
+    var runtimeFindProcessMode: String?
+
+    var currentTrafficStatsTargetID: String {
+        switch self.remoteMachineStore.activeTarget {
+        case .local: "local"
+        case let .remote(machine): "remote:\(machine.id.uuidString)"
+        }
+    }
+
     var traffic: TrafficSnapshot {
         get { self.trafficStore.traffic }
         set { self.trafficStore.traffic = newValue }
@@ -239,6 +259,7 @@ final class AppViewModel: ObservableObject {
             || self.proxyGroupDetailName != nil
             || self.batchUnlockGroupName != nil
             || self.showsSiteChecks
+            || self.showsTrafficStatistics
     }
 
     func requestSearchFocus() {
@@ -468,6 +489,7 @@ final class AppViewModel: ObservableObject {
     let tunStackKey = "clashbar.tun.stack"
     let ssidStrategyRulesKey = "clashbar.ssid.strategy.rules.v1"
     let uiLanguageKey = "clashbar.ui.language"
+    private static let trafficStatisticsEnabledKey = "clashbar.traffic_statistics.enabled"
     let appearanceModeKey = "clashbar.ui.appearance.mode"
 
     let maxInMemoryLogEntries = 5000
@@ -558,6 +580,9 @@ final class AppViewModel: ObservableObject {
 
     init(dependencies: AppDependencies, defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.trafficStatisticsEnabled = defaults.object(forKey: Self.trafficStatisticsEnabledKey) as? Bool ?? true
+        self.trafficStatisticsCollector = TrafficStatisticsCollector(databaseURL:
+            dependencies.workingDirectoryManager.rootDirectoryURL.appendingPathComponent("traffic-stats.sqlite"))
         self.processManager = dependencies.processManager
         self.configService = dependencies.configService
         self.systemProxyService = dependencies.systemProxyService

@@ -129,6 +129,7 @@ final class StreamCoordinator {
                 return
             }
 
+            guard !Task.isCancelled else { return }
             guard let payload = normalizePayload(message) else { continue }
             self.markPayloadReceived(for: key)
             onPayload(payload)

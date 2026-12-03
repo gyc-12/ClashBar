@@ -109,6 +109,8 @@ extension AppViewModel {
         await self.processManager.stop()
         self.appliedProviderConfig = nil
         cancelPolling()
+        self.trafficStatisticsCollector.reset()
+        self.runtimeFindProcessMode = nil
         statusText = "Stopped"
         apiStatus = .unknown
         clearProxyPresentation()
@@ -142,7 +144,12 @@ extension AppViewModel {
             let settingsOverlay = self.overlayApplyingPendingCoreFeatureRecovery(currentEditableSettingsSnapshot())
             let url = URL(fileURLWithPath: configPath)
             let baseline = try? Data(contentsOf: url)
+            self.isConfiguringConnectionTarget = true
+            self.cancelStream(.connections)
+            self.trafficStatisticsCollector.reset()
+            self.runtimeFindProcessMode = nil
             _ = try await self.processManager.restart(configPath: configPath, controller: launchController)
+            self.isConfiguringConnectionTarget = false
             self.rememberAppliedProviderConfig(url: url, data: baseline == (try? Data(contentsOf: url)) ? baseline : nil)
             await self.completeCoreBootstrap(
                 configPath: configPath,
@@ -155,6 +162,8 @@ extension AppViewModel {
                     refreshSystemProxyAfterBootstrap: true,
                     autoTestGroupLatencies: false))
         } catch {
+            self.isConfiguringConnectionTarget = false
+            self.updateDataAcquisitionPolicy()
             preserveLocalSettingsOnNextSync = false
             self.reportCoreRestartFailure(message: tr("log.restart.failed", self.coreErrorMessage(error)))
         }
@@ -201,6 +210,7 @@ extension AppViewModel {
 
     func shutdownForTermination() {
         self.prepareForTermination()
+        self.trafficStatisticsCollector.flushSynchronously()
         self.systemProxyService.clearBlocking(timeout: 2.0)
         if processManager.isRunning {
             self.processManager.stopImmediately()

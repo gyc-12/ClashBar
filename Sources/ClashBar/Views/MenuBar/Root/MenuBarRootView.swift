@@ -104,6 +104,9 @@ struct MenuBarRootView: TranslatingView {
         .sheet(isPresented: self.$appViewModel.showsSiteChecks) {
             SiteReachabilityView().environmentObject(self.appViewModel).environmentObject(self.proxyStore)
         }
+        .sheet(isPresented: self.$appViewModel.showsTrafficStatistics) {
+            TrafficStatisticsView().environmentObject(self.appViewModel)
+        }
         .sheet(item: self.$appViewModel.nativeRuleEditorContext) { context in
             NativeRuleEditorView(context: context).environmentObject(self.appViewModel)
         }

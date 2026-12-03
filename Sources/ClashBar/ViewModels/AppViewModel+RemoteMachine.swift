@@ -3,16 +3,20 @@ import Foundation
 @MainActor
 extension AppViewModel {
     func switchToMachineTarget(_ target: MachineTarget) async {
-        guard !self.isQuickRuleSaving else { return }
+        guard !self.isQuickRuleSaving, !self.isConfiguringConnectionTarget else { return }
         if case let .remote(machine) = target {
             let status = await self.remoteMachineStore.refreshConnectivity(for: machine)
             guard status.isConnected else { return }
         }
 
-        guard !self.isQuickRuleSaving else { return }
-        self.remoteMachineStore.selectTarget(target)
-
+        guard !self.isQuickRuleSaving, !self.isConfiguringConnectionTarget else { return }
+        self.isConfiguringConnectionTarget = true
         self.cancelPolling()
+        if self.remoteMachineStore.activeTarget != target {
+            self.trafficStatisticsCollector.reset()
+            self.runtimeFindProcessMode = nil
+        }
+        self.remoteMachineStore.selectTarget(target)
         self.resetTrafficPresentation()
         self.clearAllLogs()
         self.clearProxyPresentation()
@@ -55,6 +59,7 @@ extension AppViewModel {
             self.preserveLocalSettingsOnNextSync = false
         }
 
+        self.isConfiguringConnectionTarget = false
         self.refreshNativeRuleDocument()
         await self.refreshFromAPI(includeSlowCalls: true)
 

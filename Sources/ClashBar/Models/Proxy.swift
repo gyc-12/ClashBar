@@ -105,6 +105,7 @@ struct ConfigSnapshot: Codable, Equatable {
     let logLevel: String?
     let ipv6: Bool?
     let tcpConcurrent: Bool?
+    let findProcessMode: String?
     let port: Int?
     let socksPort: Int?
     let redirPort: Int?
@@ -125,6 +126,7 @@ struct ConfigSnapshot: Codable, Equatable {
         case logLevel = "log-level"
         case ipv6
         case tcpConcurrent = "tcp-concurrent"
+        case findProcessMode = "find-process-mode"
         case port
         case socksPort = "socks-port"
         case redirPort = "redir-port"

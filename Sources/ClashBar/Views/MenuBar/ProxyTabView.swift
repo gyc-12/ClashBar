@@ -190,6 +190,8 @@ struct ProxyTrafficOverviewSection: TranslatingView {
                         Label(ValueFormatter.bytesInteger(self.trafficStore.memory.inuse), systemImage: "memorychip")
                             .help(self.tr("ui.traffic.memory"))
                             .accessibilityLabel(self.tr("ui.traffic.memory") + ": " + ValueFormatter.bytesInteger(self.trafficStore.memory.inuse))
+
+                        self.statisticsButton
                     }
                     .font(.appMono(size: T.FontSize.caption))
                     .foregroundStyle(.secondary)
@@ -221,6 +223,7 @@ struct ProxyTrafficOverviewSection: TranslatingView {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: T.space4)
+            self.statisticsButton
             if isRemote {
                 Button(self.tr("ui.action.refresh")) {
                     Task { await self.appViewModel.refreshFromAPI(includeSlowCalls: true) }
@@ -243,6 +246,14 @@ struct ProxyTrafficOverviewSection: TranslatingView {
             }
         }
         .appSectionCard(padding: T.space8)
+    }
+
+    private var statisticsButton: some View {
+        self.compactIconButton(symbol: "chart.bar.xaxis", label: self.tr("ui.traffic_stats.title"),
+                              tint: self.nativeInfo, size: T.compactRowHeight, fontSize: T.FontSize.caption)
+        {
+            self.appViewModel.showsTrafficStatistics = true
+        }
     }
 
     private func compactSpeedItem(symbol: String, tint: Color, rate: Int64, total: Int64, label: String) -> some View {
