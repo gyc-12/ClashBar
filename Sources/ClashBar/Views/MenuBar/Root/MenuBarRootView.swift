@@ -126,6 +126,15 @@ struct MenuBarRootView: TranslatingView {
                         .environmentObject(self.appViewModel).environmentObject(self.proxyStore)
                 }
             }
+        .sheet(isPresented: Binding(
+            get: { self.appViewModel.batchUnlockGroupName != nil },
+            set: { if !$0 { self.appViewModel.batchUnlockGroupName = nil } })) {
+                if let name = self.appViewModel.batchUnlockGroupName {
+                    BatchAIUnlockView(initialGroupName: name)
+                        .environmentObject(self.appViewModel)
+                        .environmentObject(self.proxyStore)
+                }
+            }
     }
 
     private var panelSections: some View {

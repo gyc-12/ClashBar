@@ -85,6 +85,11 @@ enum GeminiRegionProbe {
         let config: ConfigSnapshot
         do { config = try await client.request(.getConfigs) } catch { return .controllerError }
         guard let proxy = proxyURL(host: host, config: config) else { return .proxyUnavailable }
+        return await check(proxy: proxy, fetch: fetch)
+    }
+
+    static func check(proxy: URL,
+                      fetch: @Sendable (URL, String) async throws -> GeminiPage = fetchPage) async -> SiteCheckResult {
         do {
             let entry = try await fetch(proxy, url)
             let result = entry.regionResult
@@ -107,6 +112,11 @@ enum GeminiRegionProbe {
         let config: ConfigSnapshot
         do { config = try await client.request(.getConfigs) } catch { return .controllerError }
         guard let proxy = proxyURL(host: host, config: config) else { return .proxyUnavailable }
+        return await checkChatGPT(proxy: proxy, fetch: fetch)
+    }
+
+    static func checkChatGPT(proxy: URL,
+                             fetch: @Sendable (URL, String) async throws -> GeminiPage = fetchPage) async -> SiteCheckResult {
         do {
             let trace = try? await fetch(proxy, chatGPTTraceURL)
             try Task.checkCancellation()

@@ -132,6 +132,11 @@ enum NetworkDiagnosticsProbe {
         let config: ConfigSnapshot
         do { config = try await client.request(.getConfigs) } catch { return .controllerError }
         guard let proxy = GeminiRegionProbe.proxyURL(host: host, config: config) else { return .proxyUnavailable }
+        return await checkClaude(proxy: proxy, fetch: fetch)
+    }
+
+    static func checkClaude(proxy: URL,
+                            fetch: @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage) async -> SiteCheckResult {
         do {
             let trace = try? await fetch(proxy, claudeTraceURL)
             try Task.checkCancellation()

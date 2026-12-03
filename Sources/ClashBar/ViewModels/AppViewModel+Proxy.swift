@@ -430,6 +430,49 @@ extension AppViewModel {
         self.presentCopiedBanner(tr("ui.banner.copied.subscription_url"))
     }
 
+    func copyUnlockedNodes(_ nodes: [String], target: BatchAIUnlockTarget) {
+        guard !nodes.isEmpty else { return }
+        let payload = nodes.joined(separator: "\n")
+        self.copyAndLog(
+            payload,
+            message: tr("ui.batch_unlock.copied_log", target.displayName, nodes.count),
+            bannerDetail: tr("ui.batch_unlock.copied_banner", target.displayName, nodes.count))
+    }
+
+    var batchAIUnlockUnavailableReasonKey: String? {
+        if self.isRemoteTarget {
+            return "ui.batch_unlock.error.remote_unsupported"
+        }
+        guard self.configService.selectedConfig != nil else {
+            return "ui.batch_unlock.error.config_unavailable"
+        }
+        guard self.processManager.detectedBinaryPath != nil else {
+            return "ui.batch_unlock.error.binary_unavailable"
+        }
+        return nil
+    }
+
+    var canRunBatchAIUnlock: Bool {
+        self.batchAIUnlockUnavailableReasonKey == nil
+    }
+
+    func makeBatchAIUnlockContext() throws -> (probe: BatchAIUnlockProbe, configData: Data, selectedNodes: [String: String]) {
+        guard !self.isRemoteTarget else { throw BatchAIUnlockError.remoteTargetUnsupported }
+        guard let configURL = self.configService.selectedConfig,
+              let configData = try? Data(contentsOf: configURL)
+        else {
+            throw BatchAIUnlockError.configUnavailable
+        }
+        guard let binary = self.processManager.detectedBinaryPath else {
+            throw BatchAIUnlockError.coreBinaryUnavailable
+        }
+        let home = MihomoProcessManager.resolveWorkingDirectoryURL(configPath: configURL.path)
+        let selectedNodes = Dictionary(uniqueKeysWithValues: self.proxyStore.proxyGroups.compactMap { group in
+            group.now.map { (group.name, $0) }
+        })
+        return (BatchAIUnlockProbe(binary: binary, home: home), configData, selectedNodes)
+    }
+
     func copyTextToPasteboard(_ text: String) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()

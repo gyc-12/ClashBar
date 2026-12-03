@@ -513,6 +513,9 @@ extension ProxyTabView {
             .action(tr("ui.action.test_latency"), symbol: "gauge") {
                 Task { await model.refreshGroupLatency(group) }
             },
+            .action(tr("ui.batch_unlock.menu_action"), symbol: "sparkles") {
+                model.batchUnlockGroupName = group.name
+            },
             .action(tr("ui.diagnostics.group_details"), symbol: "info.circle") {
                 model.proxyGroupDetailName = group.name
             },

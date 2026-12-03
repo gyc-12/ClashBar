@@ -227,6 +227,7 @@ final class AppViewModel: ObservableObject {
     @Published var searchFocusRequestID: Int = 0
     @Published var connectionDetailContext: ConnectionSummary?
     @Published var proxyGroupDetailName: String?
+    @Published var batchUnlockGroupName: String?
 
     var hasPresentedSheetContext: Bool {
         self.quickRuleEditorContext != nil
@@ -236,6 +237,7 @@ final class AppViewModel: ObservableObject {
             || self.nativeRuleEditorContext != nil
             || self.connectionDetailContext != nil
             || self.proxyGroupDetailName != nil
+            || self.batchUnlockGroupName != nil
             || self.showsSiteChecks
     }
 
