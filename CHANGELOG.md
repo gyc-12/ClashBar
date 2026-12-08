@@ -1,3 +1,28 @@
+## v0.3.8
+
+![macOS](https://img.shields.io/badge/macOS-Supported-000000?style=flat-square&logo=apple) ![Version](https://img.shields.io/badge/Release-v0.3.8-10B981?style=flat-square) ![Core](https://img.shields.io/badge/Core-Mihomo-6366f1?style=flat-square)
+
+> 本次更新聚焦 **批量节点解锁与 Google 送中排查、日/周/月流量统计排行，以及全新统一的品牌视觉体验**：在策略组与代理提供商处新增基于独立临时核心的高并发批量解锁检测（默认并行检测 **Google 送中 + Gemini 可用性**，同时支持 ChatGPT / Claude 与手动组一键切节点）；新增基于 SQLite 差分的流量统计面板，直观查看今天 / 7 天 / 30 天应用与域名流量排行并区分代理与直连；同时升级全新 3D 瓷釉白猫应用图标（内置 6 套质感配色可在设置页随心切换）并统一菜单栏三态小猫图标样式。
+
+### 📝 更新日志 (Changelog)
+
+**✨ 新增功能 (New Features)**
+
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **策略组与代理提供商批量解锁及 Google 送中检测**：在代理页策略组右键菜单与代理提供商 `…` 操作菜单 / 右键菜单新增「批量检测解锁…」入口；复用独立临时 mihomo 进程与多 Worker 本地回环代理并发探测，不干扰主核心与当前连接。默认提供 **「Gemini + 送中」** 并发双检模式（基于 `youtube.com/premium` 识别 `www.google.cn` / `INNERTUBE_CONTEXT_GL` / `contentRegion` 是否被 Google 送中 `CN`，并同步检测 Gemini 可用性），同时支持单测 Google 送中、ChatGPT、Claude、跳过已知超时节点、「已送中」专项筛选、复制已解锁节点列表，以及在手动策略组内一键切换节点。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **基于 SQLite 差分的日 / 周 / 月流量统计排行**：新增流量统计面板（可从代理页速率栏直达），支持按「今天 / 7 天 / 30 天」查看按应用与按域名的流量 Top 排行，清晰区分代理与直连流量占比，支持点击下钻查看单应用域名明细或单域名来源应用，并在设置页提供后台流量统计开关与本地数据清理。
+- ![Feature](https://img.shields.io/badge/Feature-10B981?style=flat-square) **全新 3D 瓷釉白猫应用图标与 6 套配色随心切换**：升级默认应用图标为钛金石墨黑（Obsidian），并在「系统设置 → 基础设置 → 应用图标」内置 6 套配色（钛金石墨黑 / 雾面钛银 / 鼠尾草冷绿 / Nord 莫兰迪蓝灰 / 暖砂陶土 / 赤陶珊瑚红）一键实时切换，同步联动面板头部 Logo、状态栏通知横幅及可写 `.app` 包的 Finder 图标。
+
+**🚀 优化改进 (Improvements)**
+
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **统一菜单栏三态小猫图标样式**：基于新版 3D 瓷釉白猫的圆润轮廓重新绘制菜单栏 `Run` / `TUN` / `Sleep` 三态模板图标（纵椭圆大眼、小巧 `ω` 嘴、圆角粗体 `TUN` 徽章），与 App 图标保持视觉统一并在深浅菜单栏下清晰易读。
+- ![Optimize](https://img.shields.io/badge/Optimize-3B82F6?style=flat-square) **系统设置页卡片视觉重构**：将系统维护与配置管理卡片重构为更紧凑清晰的原生设置列表行风格。
+
+**🐞 修复问题 (Bug Fixes)**
+
+- ![Fix](https://img.shields.io/badge/Fix-EF4444?style=flat-square) **移除打开面板时顶部 Logo 蓝色聚焦框**：为头部品牌 Logo 与设置页图标选项按钮关闭系统默认矩形聚焦环，并在菜单栏面板打开时清除初始键盘聚焦，避免弹出面板时左上角出现多余的蓝色方框。
+
+---
+
 ## v0.3.7
 
 ![macOS](https://img.shields.io/badge/macOS-Supported-000000?style=flat-square&logo=apple) ![Version](https://img.shields.io/badge/Release-v0.3.7-10B981?style=flat-square) ![Core](https://img.shields.io/badge/Core-Mihomo-6366f1?style=flat-square)
