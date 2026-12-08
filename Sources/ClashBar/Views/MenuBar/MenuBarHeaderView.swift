@@ -11,7 +11,7 @@ struct MenuBarHeaderView: TranslatingView {
     @Environment(\.openURL) private var openURL
 
     var headerLogoSize: CGFloat {
-        32
+        36
     }
 
     var body: some View {
@@ -26,7 +26,7 @@ struct MenuBarHeaderView: TranslatingView {
                     self.openURL(url)
                 } label: {
                     ZStack {
-                        if let brandImage = BrandIcon.image {
+                        if let brandImage = self.appViewModel.currentAppIconImage {
                             Image(nsImage: brandImage)
                                 .resizable()
                                 .interpolation(.high)
@@ -43,9 +43,9 @@ struct MenuBarHeaderView: TranslatingView {
                         }
                     }
                     .frame(width: self.headerLogoSize, height: self.headerLogoSize)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .suppressesFocusRing()
                 .help(self.tr("ui.action.open_project_homepage"))
                 .accessibilityLabel(self.tr("ui.action.open_project_homepage"))
 

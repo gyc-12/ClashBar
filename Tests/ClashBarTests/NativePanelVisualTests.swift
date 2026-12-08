@@ -140,6 +140,9 @@ struct NativePanelVisualTests {
                 model.activeMenuTab = .system
                 let systemLayout = PopoverLayoutModel(maxPanelHeight: 640, preferredPanelHeight: 640)
                 try self.render(MenuBarRootView(), model: model, size: CGSize(width: MenuBarLayoutTokens.panelWidth, height: 640),
+                                scheme: scheme, layout: systemLayout, scrollOffset: 340,
+                                path: directory.appendingPathComponent("scrolled-system-app-icon-\(suffix)"))
+                try self.render(MenuBarRootView(), model: model, size: CGSize(width: MenuBarLayoutTokens.panelWidth, height: 640),
                                 scheme: scheme, layout: systemLayout, scrollOffset: .greatestFiniteMagnitude,
                                 path: directory.appendingPathComponent("scrolled-system-\(suffix)"))
                 let expandedSystem = ScrollView {

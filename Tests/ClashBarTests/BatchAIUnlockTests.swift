@@ -38,12 +38,13 @@ struct BatchAIUnlockTests {
     @Test func sortedItemsAndFiltersPrioritizeUnlockedFastestFirst() {
         let items: [BatchUnlockNodeItem] = [
             .init(nodeName: "JP-Pending", orderIndex: 0, status: .pending),
-            .init(nodeName: "JP-Timeout", orderIndex: 1, status: .completed(result: .timeout, elapsedMs: 5000)),
-            .init(nodeName: "JP-SlowOK", orderIndex: 2, status: .completed(result: .regionSupported("JPN"), elapsedMs: 650)),
-            .init(nodeName: "JP-Restricted", orderIndex: 3, status: .completed(result: .regionRestricted("HKG"), elapsedMs: 200)),
-            .init(nodeName: "JP-FastOK", orderIndex: 4, status: .completed(result: .regionSupported("JPN"), elapsedMs: 280)),
+            .init(nodeName: "JP-Timeout", orderIndex: 1, status: .completed(result: .timeout, googleLocation: .timeout, elapsedMs: 5000)),
+            .init(nodeName: "JP-SlowOK", orderIndex: 2, status: .completed(result: .regionSupported("JPN"), googleLocation: .regionSupported("JP"), elapsedMs: 650)),
+            .init(nodeName: "HK-CleanRestricted", orderIndex: 3, status: .completed(result: .regionRestricted("HKG"), googleLocation: .regionSupported("HK"), elapsedMs: 200)),
+            .init(nodeName: "JP-FastOK", orderIndex: 4, status: .completed(result: .regionSupported("JPN"), googleLocation: .regionSupported("JP"), elapsedMs: 280)),
             .init(nodeName: "JP-Checking", orderIndex: 5, status: .checking),
-            .init(nodeName: "JP-Unknown", orderIndex: 6, status: .completed(result: .indeterminate, elapsedMs: 400)),
+            .init(nodeName: "JP-Unknown", orderIndex: 6, status: .completed(result: .indeterminate, googleLocation: .regionSupported("JP"), elapsedMs: 400)),
+            .init(nodeName: "US-GoogleCN", orderIndex: 7, status: .completed(result: .regionSupported("USA"), googleLocation: .regionRestricted("CN"), elapsedMs: 180)),
         ]
 
         let sorted = BatchUnlockCandidateBuilder.sortedItems(items)
@@ -52,15 +53,61 @@ struct BatchAIUnlockTests {
             "JP-SlowOK",
             "JP-Checking",
             "JP-Unknown",
-            "JP-Restricted",
+            "HK-CleanRestricted",
+            "US-GoogleCN",
             "JP-Timeout",
             "JP-Pending",
         ])
 
         #expect(BatchUnlockCandidateBuilder.unlockedNodeNames(from: items) == ["JP-FastOK", "JP-SlowOK"])
-        #expect(items.filter { BatchUnlockFilter.unlocked.matches($0.status) }.count == 2)
-        #expect(items.filter { BatchUnlockFilter.restricted.matches($0.status) }.count == 1)
-        #expect(items.filter { BatchUnlockFilter.failed.matches($0.status) }.count == 2)
+        #expect(items.filter { BatchUnlockFilter.unlocked.matches($0.status, target: .geminiAndGoogle) }.count == 2)
+        #expect(items.filter { BatchUnlockFilter.googleCN.matches($0.status, target: .geminiAndGoogle) }.count == 1)
+        #expect(items.filter { BatchUnlockFilter.restricted.matches($0.status, target: .geminiAndGoogle) }.count == 1)
+        #expect(items.filter { BatchUnlockFilter.failed.matches($0.status, target: .geminiAndGoogle) }.count == 2)
+    }
+
+    @Test func googleLocationEvaluationDetectsCNRedirectionAndCleanRegions() {
+        let cnByGoogleCNLink = GeminiPage(
+            url: URL(string: "https://www.youtube.com/premium")!,
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            html: #"<html><body><a href="https://www.google.cn/">CN</a></body></html>"#)
+        #expect(GoogleLocationEvaluation(page: cnByGoogleCNLink).regionResult == .regionRestricted("CN"))
+
+        let cnByGL = GeminiPage(
+            url: URL(string: "https://www.youtube.com/premium")!,
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            html: #"<html><script>ytcfg.set({"INNERTUBE_CONTEXT_GL":"CN"});</script></html>"#)
+        #expect(GoogleLocationEvaluation(page: cnByGL).regionResult == .regionRestricted("CN"))
+
+        let cnByHostRedirect = GeminiPage(
+            url: URL(string: "https://www.google.cn/sorry/index")!,
+            status: 200,
+            contentType: "text/html",
+            html: "<html></html>")
+        #expect(GoogleLocationEvaluation(page: cnByHostRedirect).regionResult == .regionRestricted("CN"))
+
+        let cleanHK = GeminiPage(
+            url: URL(string: "https://www.youtube.com/premium")!,
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            html: #"<html><script>ytcfg.set({"INNERTUBE_CONTEXT_GL":"HK","contentRegion":"HK"});</script><body>ad-free</body></html>"#)
+        #expect(GoogleLocationEvaluation(page: cleanHK).regionResult == .regionSupported("HK"))
+
+        let cleanJP = GeminiPage(
+            url: URL(string: "https://www.youtube.com/premium")!,
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            html: #"<html><script>{"contentRegion":"JP"}</script></html>"#)
+        #expect(GoogleLocationEvaluation(page: cleanJP).regionResult == .regionSupported("JP"))
+
+        let consentWall = GeminiPage(
+            url: URL(string: "https://consent.youtube.com/m")!,
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            html: #"<html><body>Before you continue to YouTube</body></html>"#)
+        #expect(GoogleLocationEvaluation(page: consentWall).regionResult == .indeterminate)
     }
 
     @Test func buildProbeConfigStripsMainPortsAndTunAndInjectsWorkerListeners() throws {
@@ -161,6 +208,56 @@ struct BatchAIUnlockTests {
         #expect(worker0["proxies"]?.array().compactMap(\.string).contains("jp-manual") == true)
     }
 
+    @Test func buildProbeConfigScopesWorkersToRequestedProvider() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("clashbar-batch-prov-\(UUID().uuidString)", isDirectory: true)
+        let homeDir = rootDir.appendingPathComponent("home", isDirectory: true)
+        let tempDir = rootDir.appendingPathComponent("probe", isDirectory: true)
+        try FileManager.default.createDirectory(at: homeDir.appendingPathComponent("providers"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        try Data("proxies:\n  - {name: CX-HK-01, type: direct}\n".utf8)
+            .write(to: homeDir.appendingPathComponent("providers/cx.yaml"))
+        try Data("proxies:\n  - {name: Other-01, type: direct}\n".utf8)
+            .write(to: homeDir.appendingPathComponent("providers/other.yaml"))
+
+        let sourceYAML = """
+        proxy-providers:
+          cx:
+            type: http
+            url: https://example.com/cx.yaml
+            path: ./providers/cx.yaml
+          other:
+            type: http
+            url: https://example.com/other.yaml
+            path: ./providers/other.yaml
+        proxy-groups:
+          - name: manual
+            type: select
+            use: [cx, other]
+        rules:
+          - MATCH,manual
+        """
+
+        let prepared = try BatchAIUnlockProbe.buildProbeConfig(
+            configData: Data(sourceYAML.utf8),
+            home: homeDir,
+            tempDirectory: tempDir,
+            selectedNodes: [:],
+            workerCount: 2,
+            secret: "probe-secret",
+            providerName: "cx")
+
+        #expect(prepared.expectedProviders == ["cx"])
+        let parsed = try #require(try Yams.compose(yaml: prepared.yaml))
+        let groups = try #require(parsed["proxy-groups"]?.array())
+        let worker0 = try #require(groups.first { $0["name"]?.string == "__clashbar_unlock_0" })
+        #expect(worker0["include-all"] == nil)
+        #expect(worker0["use"]?.array().compactMap(\.string) == ["cx"])
+        #expect(worker0["proxies"]?.array().compactMap(\.string) == ["DIRECT"])
+    }
+
     @Test func parseLogPortsExtractsControllerAndWorkerListeners() {
         let log = """
         time="2026-12-02T21:36:56+08:00" level=info msg="RESTful API listening at: 127.0.0.1:57723"
@@ -176,8 +273,15 @@ struct BatchAIUnlockTests {
     @Test func batchTargetsDispatchGeminiChatGPTAndClaudeUsingExplicitProxy() async throws {
         let proxy = try #require(URL(string: "http://127.0.0.1:58000"))
 
-        let geminiResult = await BatchAIUnlockTarget.gemini.check(proxy: proxy) { usedProxy, target in
+        let dualOutcome = await BatchAIUnlockTarget.geminiAndGoogle.checkOutcome(proxy: proxy) { usedProxy, target in
             #expect(usedProxy == proxy)
+            if target == GeminiRegionProbe.googleLocationURL {
+                return GeminiPage(
+                    url: URL(string: target)!,
+                    status: 200,
+                    contentType: "text/html; charset=utf-8",
+                    html: #"<html><script>ytcfg.set({"INNERTUBE_CONTEXT_GL":"JP"});</script></html>"#)
+            }
             #expect(target == GeminiRegionProbe.url)
             return GeminiPage(
                 url: URL(string: "https://gemini.google.com/app")!,
@@ -185,7 +289,19 @@ struct BatchAIUnlockTests {
                 contentType: "text/html; charset=utf-8",
                 html: #"<html><script>window.WIZ=[,2,1,200,"JPN",45631641,null,true]</script><body>Gemini</body></html>"#)
         }
-        #expect(geminiResult == .regionSupported("JPN"))
+        #expect(dualOutcome.result == .regionSupported("JPN"))
+        #expect(dualOutcome.googleLocation == .regionSupported("JP"))
+
+        let googleCNResult = await BatchAIUnlockTarget.googleLocation.check(proxy: proxy) { usedProxy, target in
+            #expect(usedProxy == proxy)
+            #expect(target == GeminiRegionProbe.googleLocationURL)
+            return GeminiPage(
+                url: URL(string: target)!,
+                status: 200,
+                contentType: "text/html; charset=utf-8",
+                html: #"<html><body>redirect to www.google.cn</body></html>"#)
+        }
+        #expect(googleCNResult == .regionRestricted("CN"))
 
         let chatGPTResult = await BatchAIUnlockTarget.chatGPT.check(proxy: proxy) { usedProxy, target in
             #expect(usedProxy == proxy)
@@ -221,11 +337,17 @@ struct BatchAIUnlockTests {
         let model = env.model
         #expect(!model.hasPresentedSheetContext)
 
-        model.batchUnlockGroupName = "jp-manual"
+        model.batchUnlockSource = .group("jp-manual")
         #expect(model.hasPresentedSheetContext)
 
         model.clearProxyPresentation()
-        #expect(model.batchUnlockGroupName == nil)
+        #expect(model.batchUnlockSource == nil)
+        #expect(!model.hasPresentedSheetContext)
+
+        model.batchUnlockSource = .provider("cx")
+        #expect(model.hasPresentedSheetContext)
+        model.clearProxyPresentation()
+        #expect(model.batchUnlockSource == nil)
         #expect(!model.hasPresentedSheetContext)
     }
 
@@ -278,13 +400,21 @@ struct BatchAIUnlockTests {
 
         try await probe.run(
             configData: Data(yaml.utf8),
-            nodes: ["JP-Inline-1", "JP-Prov-1", "JP-Prov-2"],
-            target: .gemini,
+            nodes: ["JP-Prov-1", "JP-Prov-2"],
+            target: .geminiAndGoogle,
             selectedNodes: ["jp-manual": "JP-Inline-1"],
+            providerName: "JPProv",
             concurrency: 2,
-            fetch: { proxy, _ in
+            fetch: { proxy, target in
                 if let port = proxy.port {
                     await collector.recordPort(port)
+                }
+                if target == GeminiRegionProbe.googleLocationURL {
+                    return GeminiPage(
+                        url: URL(string: target)!,
+                        status: 200,
+                        contentType: "text/html; charset=utf-8",
+                        html: #"<html><script>ytcfg.set({"INNERTUBE_CONTEXT_GL":"JP"});</script></html>"#)
                 }
                 return GeminiPage(
                     url: URL(string: "https://gemini.google.com/app")!,
@@ -301,13 +431,14 @@ struct BatchAIUnlockTests {
         #expect(events.contains(.startingCore))
         #expect(events.contains(.running(workerCount: 2)))
         let completedNodes = Set(events.compactMap { event -> String? in
-            if case let .nodeCompleted(name, result, _) = event {
+            if case let .nodeCompleted(name, result, googleLocation, _) = event {
                 #expect(result == .regionSupported("JPN"))
+                #expect(googleLocation == .regionSupported("JP"))
                 return name
             }
             return nil
         })
-        #expect(completedNodes == ["JP-Inline-1", "JP-Prov-1", "JP-Prov-2"])
+        #expect(completedNodes == ["JP-Prov-1", "JP-Prov-2"])
         #expect(!seenPorts.isEmpty)
         #expect(!seenPorts.contains(7890))
     }

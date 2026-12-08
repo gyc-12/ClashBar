@@ -199,6 +199,17 @@ extension AppViewModel {
         self.applyAppAppearance()
     }
 
+    func setAppIconVariant(_ variant: AppIconVariant) {
+        guard appIconVariant != variant else { return }
+        appIconVariant = variant
+        defaults.set(variant.rawValue, forKey: appIconVariantKey)
+        self.applyAppIcon(syncBundleIcon: true)
+    }
+
+    func applyAppIcon(syncBundleIcon: Bool = false) {
+        BrandIcon.applyApplicationIcon(self.appIconVariant, syncBundleIcon: syncBundleIcon)
+    }
+
     func quitApp() async {
         self.prepareForTermination()
         self.isPanelPresented = false

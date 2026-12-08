@@ -123,6 +123,54 @@ struct MaintenancePillLabel: View {
     }
 }
 
+private struct AppIconOptionButton: View {
+    let variant: AppIconVariant
+    let label: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: self.action) {
+            ZStack {
+                if let image = BrandIcon.image(for: self.variant) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(width: 38, height: 38)
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(nativeBadgeFill)
+                        .frame(width: 32, height: 32)
+                }
+            }
+            .frame(width: 42, height: 42)
+            .background {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(self.isSelected ? nativeAccent.opacity(0.12) : (self.isHovered ? nativeHoverFill.opacity(0.08) : .clear))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .strokeBorder(
+                        self.isSelected ? nativeAccent : (self.isHovered ? nativeControlBorder.opacity(0.6) : .clear),
+                        lineWidth: self.isSelected ? 1.8 : 0.8)
+            }
+            .scaleEffect(self.isHovered && !self.isSelected ? 1.05 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: self.isHovered)
+            .animation(.easeOut(duration: 0.14), value: self.isSelected)
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .suppressesFocusRing()
+        .onHover { self.isHovered = $0 }
+        .help(self.label)
+        .accessibilityLabel(self.label)
+        .accessibilityAddTraits(self.isSelected ? .isSelected : [])
+    }
+}
+
 struct SystemTabView: TranslatingView {
     enum ProxyCommandCopyTarget: Equatable {
         case local
@@ -631,6 +679,7 @@ struct SystemTabView: TranslatingView {
                     optionTitle: self.appearanceModeLabel,
                     isSelected: { self.appViewModel.appearanceMode == $0 },
                     onSelect: self.appViewModel.setAppearanceMode))
+                self.appIconPickerSection
                 self.settingsSelectionRow(.init(
                     title: self.tr("ui.settings.log_level"),
                     symbol: "text.alignleft",
@@ -844,6 +893,40 @@ struct SystemTabView: TranslatingView {
             self.proxyCommandCopyResetTask?.cancel()
             self.proxyCommandCopyResetTask = nil
         }
+    }
+
+    private var appIconPickerSection: some View {
+        VStack(alignment: .leading, spacing: T.space6) {
+            HStack(spacing: T.space8) {
+                self.settingsRowLabel(symbol: "app.badge", title: self.tr("ui.settings.app_icon"))
+                    .layoutPriority(1)
+                Spacer(minLength: 0)
+                Text(self.tr(self.appViewModel.appIconVariant.titleKey))
+                    .font(.app(size: T.FontSize.caption, weight: .medium))
+                    .foregroundStyle(self.nativeSecondaryLabel)
+                    .lineLimit(1)
+            }
+
+            HStack(spacing: 0) {
+                ForEach(AppIconVariant.allCases) { variant in
+                    let selected = self.appViewModel.appIconVariant == variant
+                    let label = self.tr(variant.titleKey)
+                    AppIconOptionButton(
+                        variant: variant,
+                        label: label,
+                        isSelected: selected)
+                    {
+                        self.appViewModel.setAppIconVariant(variant)
+                    }
+                    if variant != AppIconVariant.allCases.last {
+                        Spacer(minLength: T.space4)
+                    }
+                }
+            }
+            .padding(.leading, 26)
+        }
+        .menuRowPadding(vertical: T.space6)
+        .overlay(alignment: .bottom) { Divider().opacity(0.4).padding(.leading, 30) }
     }
 
     private var defaultTestURLSection: some View {

@@ -12,9 +12,7 @@ final class ClashBarAppDelegate: NSObject, NSApplicationDelegate {
             "NSWindowRestorationSupported": false,
         ])
 
-        if let image = BrandIcon.image {
-            NSApp.applicationIconImage = image
-        }
+        self.appViewModel.applyAppIcon(syncBundleIcon: false)
         NSApp.setActivationPolicy(.accessory)
 
         self.setupWindowSuppression()

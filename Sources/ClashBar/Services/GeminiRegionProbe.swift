@@ -73,11 +73,80 @@ struct ChatGPTRegionEvaluation: Sendable {
     }
 }
 
+struct GoogleLocationEvaluation: Sendable {
+    let page: GeminiPage
+
+    var regionResult: SiteCheckResult {
+        let host = page.url.host?.lowercased() ?? ""
+        if host == "google.cn" || host.hasSuffix(".google.cn") {
+            return .regionRestricted("CN")
+        }
+        let mediaType = page.contentType.lowercased().components(separatedBy: ";").first?.trimmingCharacters(in: .whitespaces)
+        guard page.url.scheme == "https",
+              host == "youtube.com" || host.hasSuffix(".youtube.com"),
+              page.status == 200,
+              mediaType == "text/html"
+        else {
+            return .indeterminate
+        }
+        if page.html.localizedCaseInsensitiveContains("www.google.cn") {
+            return .regionRestricted("CN")
+        }
+        let interstitials = [
+            "unusual traffic",
+            "verify you are human",
+            "before you continue to youtube",
+            "before you continue to google",
+        ]
+        let lower = page.html.lowercased()
+        if host == "consent.youtube.com" || interstitials.contains(where: lower.contains) {
+            return .indeterminate
+        }
+
+        let region = self.extractedRegionCode
+        if region == "CN" {
+            return .regionRestricted("CN")
+        }
+        if let region {
+            return .regionSupported(region)
+        }
+        if lower.contains("premium is not available in your country") {
+            return .regionRestricted(nil)
+        }
+        return .indeterminate
+    }
+
+    private var extractedRegionCode: String? {
+        let patterns = [
+            #"\"INNERTUBE_CONTEXT_GL\"\s*:\s*\"([A-Za-z]{2})\""#,
+            #"\"contentRegion\"\s*:\s*\"([A-Za-z]{2})\""#,
+            #"\"gl\"\s*:\s*\"([A-Za-z]{2})\""#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            let range = NSRange(page.html.startIndex..<page.html.endIndex, in: page.html)
+            if let match = regex.firstMatch(in: page.html, range: range),
+               match.numberOfRanges > 1,
+               let codeRange = Range(match.range(at: 1), in: page.html)
+            {
+                let code = String(page.html[codeRange]).uppercased()
+                if !["ZZ", "XX", "UN"].contains(code) {
+                    return code
+                }
+            }
+        }
+        return nil
+    }
+}
+
 enum GeminiRegionProbe {
     static let url = "https://gemini.google.com/app"
     private static let homepage = "https://gemini.google.com/"
+    static let googleLocationURL = "https://www.youtube.com/premium"
     static let chatGPTURL = "https://chatgpt.com/"
     static let chatGPTTraceURL = "https://chatgpt.com/cdn-cgi/trace"
+    private static let youtubeConsentCookie =
+        "CONSENT=YES+cb.20220301-11-p0.en+FX+700; SOCS=CAISNQgDEitib3FfaWRlbnRpdHlmcm9udGVuZHVpc2VydmVyXzIwMjMwODI5LjA3X3AxGgJlbiADGgYIgJnPpwY"
     private static let byteLimit = 8 * 1024 * 1024
 
     static func check(client: any MihomoAPITransporting, host: String?,
@@ -99,6 +168,19 @@ enum GeminiRegionProbe {
                 return .regionRestricted(code)
             }
             return .indeterminate
+        }
+        catch URLError.timedOut { return .timeout }
+        catch URLError.cannotConnectToHost { return .proxyUnavailable }
+        catch URLError.userAuthenticationRequired { return .proxyAuthRequired }
+        catch URLError.cannotParseResponse { return .indeterminate }
+        catch { return .unreachable }
+    }
+
+    static func checkGoogleLocation(proxy: URL,
+                                  fetch: @Sendable (URL, String) async throws -> GeminiPage = fetchPage) async -> SiteCheckResult {
+        do {
+            let page = try await fetch(proxy, googleLocationURL)
+            return GoogleLocationEvaluation(page: page).regionResult
         }
         catch URLError.timedOut { return .timeout }
         catch URLError.cannotConnectToHost { return .proxyUnavailable }
@@ -153,11 +235,17 @@ enum GeminiRegionProbe {
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
-        process.arguments = ["--disable", "--silent", "--proxy", proxy.absoluteString, "--noproxy", "", "--globoff",
+        var arguments = ["--disable", "--silent", "--proxy", proxy.absoluteString, "--noproxy", "", "--globoff",
             "--proto", "=https", "--proto-redir", "=https", "--location", "--max-redirs", "8", "--connect-timeout", "5", "--max-time", "15",
             "--max-filesize", String(byteLimit), "--header", "Accept-Language: en-US,en;q=0.9", "--header", "Accept: text/html,text/plain",
-            "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-            "--write-out", "\n%{response_code}\n%{content_type}\n%{url_effective}\n%{http_connect}", target]
+            "--user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"]
+        if let targetHost = URL(string: target)?.host?.lowercased(),
+           targetHost == "youtube.com" || targetHost.hasSuffix(".youtube.com")
+        {
+            arguments += ["--header", "Cookie: \(youtubeConsentCookie)"]
+        }
+        arguments += ["--write-out", "\n%{response_code}\n%{content_type}\n%{url_effective}\n%{http_connect}", target]
+        process.arguments = arguments
         process.environment = ["LC_ALL": "C"]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output

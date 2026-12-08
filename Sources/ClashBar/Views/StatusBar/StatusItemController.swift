@@ -125,20 +125,11 @@ private struct StatusItemBannerRootView: View {
 
     @ViewBuilder
     private var leadingBadge: some View {
-        if let brandImage = BrandIcon.image ?? BrandIcon.runImage {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(self.logoBackground)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(self.iconBorder, lineWidth: 0.8)
-                }
-                .overlay {
-                    Image(nsImage: brandImage)
-                        .resizable()
-                        .interpolation(.high)
-                        .scaledToFit()
-                        .frame(width: 18, height: 18)
-                }
+        if let brandImage = BrandIcon.activeImage ?? BrandIcon.runImage {
+            Image(nsImage: brandImage)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
                 .frame(width: 34, height: 34)
         } else {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -423,6 +414,7 @@ final class StatusItemController: NSObject {
         self.placePanelRelativeToStatusButton(button, preserveHorizontalPosition: false)
         NSApp.activate(ignoringOtherApps: true)
         self.panel.makeKeyAndOrderFront(nil)
+        self.clearInitialPanelFocus()
         self.placePanelRelativeToStatusButton(button, preserveHorizontalPosition: true)
         self.suppressPanelScrollIndicators()
         self.schedulePanelStabilizationPasses(for: button)
@@ -820,6 +812,9 @@ final class StatusItemController: NSObject {
                     return
                 }
 
+                if pass == 0 {
+                    self.clearInitialPanelFocus()
+                }
                 if pass < 3 {
                     self.refreshPopoverMaximumHeight()
                     self.placePanelRelativeToStatusButton(button, preserveHorizontalPosition: true)
@@ -828,6 +823,11 @@ final class StatusItemController: NSObject {
                 self.suppressPanelScrollIndicators()
             }
         }
+    }
+
+    private func clearInitialPanelFocus() {
+        guard !(self.panel.firstResponder is NSTextView), self.panel.firstResponder !== self.panel else { return }
+        self.panel.makeFirstResponder(nil)
     }
 
     private func suppressPanelScrollIndicators() {

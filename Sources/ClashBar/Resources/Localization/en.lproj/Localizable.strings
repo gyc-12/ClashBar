@@ -766,7 +766,12 @@
 "ui.batch_unlock.menu_action" = "Batch Unlock Check…";
 "ui.batch_unlock.title" = "Batch AI Unlock Check";
 "ui.batch_unlock.group_label" = "Target Group";
+"ui.batch_unlock.provider_label" = "Target Provider";
 "ui.batch_unlock.target_label" = "Service";
+"ui.batch_unlock.target.gemini_and_google" = "Gemini + Geo";
+"ui.batch_unlock.target.google_location" = "Google Geo";
+"ui.batch_unlock.target.chatgpt" = "ChatGPT";
+"ui.batch_unlock.target.claude" = "Claude";
 "ui.batch_unlock.skip_timed_out" = "Skip known timed-out nodes";
 "ui.batch_unlock.skipped_count" = "%d skipped";
 "ui.batch_unlock.node_count" = "%d nodes to test";
@@ -778,14 +783,28 @@
 "ui.batch_unlock.retest" = "Retest";
 "ui.batch_unlock.stop" = "Stop";
 "ui.batch_unlock.copy_unlocked" = "Copy Unlocked (%d)";
+"ui.batch_unlock.copy_clean" = "Copy Clean (%d)";
 "ui.batch_unlock.copied_log" = "Copied unlocked %@ nodes (%d total)";
 "ui.batch_unlock.copied_banner" = "%@ unlocked nodes (%d)";
 "ui.batch_unlock.filter.all" = "All";
 "ui.batch_unlock.filter.unlocked" = "Unlocked";
+"ui.batch_unlock.filter.clean" = "Clean";
+"ui.batch_unlock.filter.google_cn" = "CN";
 "ui.batch_unlock.filter.restricted" = "Restricted";
 "ui.batch_unlock.filter.failed" = "Other";
+"ui.batch_unlock.google_clean" = "Clean (%@)";
+"ui.batch_unlock.google_cn" = "CN Redirect";
+"ui.batch_unlock.google_clean_short" = "Clean %@";
+"ui.batch_unlock.google_cn_short" = "CN";
+"ui.batch_unlock.google_unknown_short" = "Geo ?";
+"ui.batch_unlock.google_error_short" = "Geo Err";
+"ui.batch_unlock.gemini_supported_short" = "Gemini %@";
+"ui.batch_unlock.gemini_restricted_short" = "Gemini ✕ %@";
+"ui.batch_unlock.gemini_restricted_plain" = "Gemini Blocked";
+"ui.batch_unlock.gemini_unknown_short" = "Gemini ?";
 "ui.batch_unlock.search_placeholder" = "Filter nodes by name";
 "ui.batch_unlock.empty_nodes" = "No testable proxy nodes in this group (built-in targets such as DIRECT/REJECT are skipped).";
+"ui.batch_unlock.empty_provider_nodes" = "No testable proxy nodes in this provider (it may be unloaded or all nodes were skipped).";
 "ui.batch_unlock.empty_filtered" = "No nodes match the current filter";
 "ui.batch_unlock.status.pending" = "Pending";
 "ui.batch_unlock.status.checking" = "Testing";
@@ -833,3 +852,12 @@
 "ui.traffic_stats.clear_message" = "This permanently deletes the traffic history for %@.";
 "ui.traffic_stats.load_failed" = "Could not load traffic statistics: %@";
 "ui.traffic_stats.clear_failed" = "Could not clear traffic statistics: %@";
+
+// Switchable app icon
+"ui.settings.app_icon" = "App Icon";
+"ui.settings.app_icon.obsidian" = "Obsidian Titanium";
+"ui.settings.app_icon.silver" = "Ceramic Silver";
+"ui.settings.app_icon.sage" = "Nordic Sage";
+"ui.settings.app_icon.slate" = "Mist Slate";
+"ui.settings.app_icon.sand" = "Warm Sand";
+"ui.settings.app_icon.terracotta" = "Terracotta";

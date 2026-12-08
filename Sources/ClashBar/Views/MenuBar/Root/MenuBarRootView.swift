@@ -130,10 +130,10 @@ struct MenuBarRootView: TranslatingView {
                 }
             }
         .sheet(isPresented: Binding(
-            get: { self.appViewModel.batchUnlockGroupName != nil },
-            set: { if !$0 { self.appViewModel.batchUnlockGroupName = nil } })) {
-                if let name = self.appViewModel.batchUnlockGroupName {
-                    BatchAIUnlockView(initialGroupName: name)
+            get: { self.appViewModel.batchUnlockSource != nil },
+            set: { if !$0 { self.appViewModel.batchUnlockSource = nil } })) {
+                if let source = self.appViewModel.batchUnlockSource {
+                    BatchAIUnlockView(initialSource: source)
                         .environmentObject(self.appViewModel)
                         .environmentObject(self.proxyStore)
                 }

@@ -127,6 +127,15 @@ extension AppViewModel {
         return .system
     }
 
+    func loadPersistedAppIconVariant() -> AppIconVariant {
+        if let raw = defaults.string(forKey: appIconVariantKey),
+           let variant = AppIconVariant(rawValue: raw)
+        {
+            return variant
+        }
+        return .obsidian
+    }
+
     func loadPersistedRemoteConfigSubscriptions() -> [String: RemoteConfigSubscription] {
         if let subscriptions = self.decodeFromDefaults(
             [String: RemoteConfigSubscription].self,

@@ -69,4 +69,13 @@ extension View {
         padding(.horizontal, MenuBarLayoutTokens.space4)
             .padding(.vertical, vertical)
     }
+
+    @ViewBuilder
+    func suppressesFocusRing() -> some View {
+        if #available(macOS 14.0, *) {
+            self.focusEffectDisabled()
+        } else {
+            self
+        }
+    }
 }

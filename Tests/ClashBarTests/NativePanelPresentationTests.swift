@@ -839,4 +839,35 @@ struct NativePanelPresentationTests {
         #expect(abs(host.fittingSize.width - MenuBarLayoutTokens.Sheet.width) < 0.5)
         #expect(abs(host.fittingSize.height - 520) < 0.5)
     }
+
+    @MainActor
+    @Test func appIconVariantsLoadPersistAndGuardBundleSync() throws {
+        #expect(AppIconVariant.allCases == [.obsidian, .silver, .sage, .slate, .sand, .terracotta])
+        for variant in AppIconVariant.allCases {
+            #expect(BrandIcon.image(for: variant) != nil)
+            #expect(!L10n.t(variant.titleKey, language: .zhHans).isEmpty)
+            #expect(!L10n.t(variant.titleKey, language: .en).isEmpty)
+        }
+
+        let environment = try NativeRuleTestEnvironment()
+        defer { environment.clean() }
+        let model = environment.model
+        #expect(model.appIconVariant == .obsidian)
+
+        model.setAppIconVariant(.sage)
+        #expect(model.appIconVariant == .sage)
+        #expect(model.defaults.string(forKey: model.appIconVariantKey) == "sage")
+        #expect(model.loadPersistedAppIconVariant() == .sage)
+        #expect(BrandIcon.activeVariant == .sage)
+
+        model.defaults.set("invalid-icon", forKey: model.appIconVariantKey)
+        #expect(model.loadPersistedAppIconVariant() == .obsidian)
+
+        #expect(BrandIcon.shouldSyncBundleIcon(bundleURL: URL(fileURLWithPath: "/Applications/ClashBar.app"), isWritable: true))
+        #expect(!BrandIcon.shouldSyncBundleIcon(bundleURL: URL(fileURLWithPath: "/Volumes/ClashBar/ClashBar.app"), isWritable: false))
+        #expect(!BrandIcon.shouldSyncBundleIcon(bundleURL: URL(fileURLWithPath: "/tmp/ClashBarTests.xctest"), isWritable: true))
+
+        // Restore default active variant for subsequent tests.
+        BrandIcon.applyApplicationIcon(.obsidian, syncBundleIcon: false)
+    }
 }

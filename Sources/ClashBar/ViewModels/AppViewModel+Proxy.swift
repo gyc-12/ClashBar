@@ -433,10 +433,11 @@ extension AppViewModel {
     func copyUnlockedNodes(_ nodes: [String], target: BatchAIUnlockTarget) {
         guard !nodes.isEmpty else { return }
         let payload = nodes.joined(separator: "\n")
+        let label = self.tr(target.titleKey)
         self.copyAndLog(
             payload,
-            message: tr("ui.batch_unlock.copied_log", target.displayName, nodes.count),
-            bannerDetail: tr("ui.batch_unlock.copied_banner", target.displayName, nodes.count))
+            message: tr("ui.batch_unlock.copied_log", label, nodes.count),
+            bannerDetail: tr("ui.batch_unlock.copied_banner", label, nodes.count))
     }
 
     var batchAIUnlockUnavailableReasonKey: String? {

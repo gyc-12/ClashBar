@@ -242,12 +242,16 @@ final class AppViewModel: ObservableObject {
 
     @Published var uiLanguage: AppLanguage = .zhHans
     @Published var appearanceMode: AppAppearanceMode = .system
+    @Published var appIconVariant: AppIconVariant = .obsidian
+    var currentAppIconImage: NSImage? {
+        BrandIcon.image(for: self.appIconVariant) ?? BrandIcon.image
+    }
     @Published var isPanelPresented: Bool = false
     @Published var activeMenuTab: RootTab = .proxy
     @Published var searchFocusRequestID: Int = 0
     @Published var connectionDetailContext: ConnectionSummary?
     @Published var proxyGroupDetailName: String?
-    @Published var batchUnlockGroupName: String?
+    @Published var batchUnlockSource: BatchUnlockSource?
 
     var hasPresentedSheetContext: Bool {
         self.quickRuleEditorContext != nil
@@ -257,7 +261,7 @@ final class AppViewModel: ObservableObject {
             || self.nativeRuleEditorContext != nil
             || self.connectionDetailContext != nil
             || self.proxyGroupDetailName != nil
-            || self.batchUnlockGroupName != nil
+            || self.batchUnlockSource != nil
             || self.showsSiteChecks
             || self.showsTrafficStatistics
     }
@@ -491,6 +495,7 @@ final class AppViewModel: ObservableObject {
     let uiLanguageKey = "clashbar.ui.language"
     private static let trafficStatisticsEnabledKey = "clashbar.traffic_statistics.enabled"
     let appearanceModeKey = "clashbar.ui.appearance.mode"
+    let appIconVariantKey = "clashbar.ui.app_icon.variant"
 
     let maxInMemoryLogEntries = 5000
     let hiddenPanelMaxInMemoryLogEntries = 20
@@ -600,8 +605,10 @@ final class AppViewModel: ObservableObject {
         self.bundlesMihomoCore = Self.resolveBundledMihomoCoreFlag()
         self.uiLanguage = loadPersistedUILanguage()
         self.appearanceMode = loadPersistedAppearanceMode()
+        self.appIconVariant = loadPersistedAppIconVariant()
         self.customHealthcheckURL = defaults.string(forKey: self.customHealthcheckURLKey) ?? ""
         applyAppAppearance()
+        applyAppIcon(syncBundleIcon: false)
         configureStreamCoordinator()
         refreshLaunchAtLoginStatus()
         self.configureManagedProcessCallbacks()

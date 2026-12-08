@@ -291,7 +291,7 @@ extension AppViewModel {
         proxyStore.timedOutNodes = []
         connectionDetailContext = nil
         proxyGroupDetailName = nil
-        batchUnlockGroupName = nil
+        batchUnlockSource = nil
         showsSiteChecks = false
         showsTrafficStatistics = false
         ruleNavigationIDs = []

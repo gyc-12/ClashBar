@@ -3,62 +3,107 @@ import Foundation
 import Yams
 
 enum BatchAIUnlockTarget: String, CaseIterable, Identifiable, Sendable {
-    case gemini = "Gemini"
-    case chatGPT = "ChatGPT"
-    case claude = "Claude"
+    case geminiAndGoogle = "gemini_and_google"
+    case googleLocation = "google_location"
+    case chatGPT = "chatgpt"
+    case claude = "claude"
 
     var id: Self { self }
 
+    var titleKey: String {
+        switch self {
+        case .geminiAndGoogle: "ui.batch_unlock.target.gemini_and_google"
+        case .googleLocation: "ui.batch_unlock.target.google_location"
+        case .chatGPT: "ui.batch_unlock.target.chatgpt"
+        case .claude: "ui.batch_unlock.target.claude"
+        }
+    }
+
     var displayName: String {
-        self.rawValue
+        switch self {
+        case .geminiAndGoogle: "Gemini + Google"
+        case .googleLocation: "Google Geo"
+        case .chatGPT: "ChatGPT"
+        case .claude: "Claude"
+        }
     }
 
     var symbol: String {
         switch self {
-        case .gemini: "sparkles"
+        case .geminiAndGoogle: "sparkles"
+        case .googleLocation: "globe.asia.australia"
         case .chatGPT: "bubble.left.and.text.bubble.right"
         case .claude: "brain"
         }
     }
 
-    func check(
+    var includesGoogleLocation: Bool {
+        self == .geminiAndGoogle || self == .googleLocation
+    }
+
+    func checkOutcome(
         proxy: URL,
-        fetch: @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage) async -> SiteCheckResult
+        fetch: @escaping @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage) async
+        -> (result: SiteCheckResult, googleLocation: SiteCheckResult?)
     {
         switch self {
-        case .gemini:
-            await GeminiRegionProbe.check(proxy: proxy, fetch: fetch)
+        case .geminiAndGoogle:
+            async let gemini = GeminiRegionProbe.check(proxy: proxy, fetch: fetch)
+            async let google = GeminiRegionProbe.checkGoogleLocation(proxy: proxy, fetch: fetch)
+            return await (gemini, google)
+        case .googleLocation:
+            return await (GeminiRegionProbe.checkGoogleLocation(proxy: proxy, fetch: fetch), nil)
         case .chatGPT:
-            await GeminiRegionProbe.checkChatGPT(proxy: proxy, fetch: fetch)
+            return await (GeminiRegionProbe.checkChatGPT(proxy: proxy, fetch: fetch), nil)
         case .claude:
-            await NetworkDiagnosticsProbe.checkClaude(proxy: proxy, fetch: fetch)
+            return await (NetworkDiagnosticsProbe.checkClaude(proxy: proxy, fetch: fetch), nil)
         }
+    }
+
+    func check(
+        proxy: URL,
+        fetch: @escaping @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage) async -> SiteCheckResult
+    {
+        await self.checkOutcome(proxy: proxy, fetch: fetch).result
     }
 }
 
 enum BatchUnlockStatus: Equatable, Sendable {
     case pending
     case checking
-    case completed(result: SiteCheckResult, elapsedMs: Int)
+    case completed(result: SiteCheckResult, googleLocation: SiteCheckResult? = nil, elapsedMs: Int)
+
+    var isGoogleCN: Bool {
+        guard case let .completed(result, googleLocation, _) = self else { return false }
+        if let googleLocation {
+            return googleLocation == .regionRestricted("CN")
+        }
+        return result == .regionRestricted("CN")
+    }
 
     var isUnlocked: Bool {
-        if case .completed(.regionSupported, _) = self { return true }
-        return false
+        guard case let .completed(result, googleLocation, _) = self else { return false }
+        guard case .regionSupported = result else { return false }
+        if let googleLocation, googleLocation == .regionRestricted("CN") {
+            return false
+        }
+        return true
     }
 
     var isRestricted: Bool {
-        if case .completed(.regionRestricted, _) = self { return true }
+        guard case let .completed(result, googleLocation, _) = self else { return false }
+        if googleLocation == .regionRestricted("CN") {
+            return true
+        }
+        if case .regionRestricted = result {
+            return true
+        }
         return false
     }
 
     var isFailureOrIndeterminate: Bool {
-        guard case let .completed(result, _) = self else { return false }
-        switch result {
-        case .regionSupported, .regionRestricted:
-            return false
-        default:
-            return true
-        }
+        guard case .completed = self else { return false }
+        return !self.isUnlocked && !self.isRestricted
     }
 
     var isFinished: Bool {
@@ -68,21 +113,24 @@ enum BatchUnlockStatus: Equatable, Sendable {
 
     var sortTier: Int {
         switch self {
-        case let .completed(result, _):
-            switch result {
-            case .regionSupported: 0
-            case .indeterminate: 2
-            case .regionRestricted: 3
-            case .reachable: 0
-            case .timeout, .unreachable, .proxyUnavailable, .proxyAuthRequired, .controllerError: 4
+        case let .completed(result, googleLocation, _):
+            if googleLocation == .regionRestricted("CN") {
+                return 4
             }
-        case .checking: 1
-        case .pending: 5
+            switch result {
+            case .regionSupported, .reachable: return 0
+            case .indeterminate: return 2
+            case .regionRestricted("CN"): return 4
+            case .regionRestricted: return 3
+            case .timeout, .unreachable, .proxyUnavailable, .proxyAuthRequired, .controllerError: return 5
+            }
+        case .checking: return 1
+        case .pending: return 6
         }
     }
 
     var elapsedMs: Int? {
-        if case let .completed(_, ms) = self { return ms }
+        if case let .completed(_, _, ms) = self { return ms }
         return nil
     }
 }
@@ -101,19 +149,43 @@ struct BatchUnlockNodeItem: Identifiable, Equatable, Sendable {
     }
 }
 
+enum BatchUnlockSource: Hashable, Sendable {
+    case group(String)
+    case provider(String)
+
+    var name: String {
+        switch self {
+        case let .group(name), let .provider(name): name
+        }
+    }
+
+    var groupName: String? {
+        if case let .group(name) = self { return name }
+        return nil
+    }
+
+    var providerName: String? {
+        if case let .provider(name) = self { return name }
+        return nil
+    }
+}
+
 enum BatchUnlockFilter: String, CaseIterable, Identifiable, Sendable {
     case all
     case unlocked
+    case googleCN
     case restricted
     case failed
 
     var id: Self { self }
 
-    func matches(_ status: BatchUnlockStatus) -> Bool {
+    func matches(_ status: BatchUnlockStatus, target: BatchAIUnlockTarget = .geminiAndGoogle) -> Bool {
         switch self {
         case .all: true
         case .unlocked: status.isUnlocked
-        case .restricted: status.isRestricted
+        case .googleCN: status.isGoogleCN
+        case .restricted:
+            target == .geminiAndGoogle ? (status.isRestricted && !status.isGoogleCN) : status.isRestricted
         case .failed: status.isFailureOrIndeterminate
         }
     }
@@ -189,7 +261,7 @@ enum BatchAIUnlockEvent: Equatable, Sendable {
     case startingCore
     case running(workerCount: Int)
     case nodeChecking(nodeName: String)
-    case nodeCompleted(nodeName: String, result: SiteCheckResult, elapsedMs: Int)
+    case nodeCompleted(nodeName: String, result: SiteCheckResult, googleLocation: SiteCheckResult? = nil, elapsedMs: Int)
 }
 
 enum BatchAIUnlockError: Error, Equatable, Sendable {
@@ -256,7 +328,8 @@ struct BatchAIUnlockProbe: Sendable {
         tempDirectory: URL,
         selectedNodes: [String: String],
         workerCount: Int,
-        secret: String) throws -> PreparedProbeConfig
+        secret: String,
+        providerName: String? = nil) throws -> PreparedProbeConfig
     {
         let service = NativeProxyProviderService()
         let root = try service.expandedConfig(configData)
@@ -322,6 +395,12 @@ struct BatchAIUnlockProbe: Sendable {
             }
         }
 
+        let scopedProvider: String? = if let providerName, definitions.contains(where: { $0.0 == providerName }) {
+            providerName
+        } else {
+            nil
+        }
+
         let clampedWorkers = max(1, min(self.maxConcurrency, workerCount))
         var workerSpecs: [(index: Int, listenerName: String, groupName: String)] = []
         var listeners: [Node] = []
@@ -334,12 +413,22 @@ struct BatchAIUnlockProbe: Sendable {
             let listenerName = "\(self.listenerNamePrefix)\(idx)"
             workerSpecs.append((idx, listenerName, groupName))
 
-            let workerGroup: Node = [
-                "name": Node(groupName),
-                "type": "select",
-                "include-all": self.trueNode,
-                "proxies": Node(baseWorkerProxies, .implicit, .block),
-            ]
+            let workerGroup: Node
+            if let scopedProvider {
+                workerGroup = [
+                    "name": Node(groupName),
+                    "type": "select",
+                    "use": Node([Node(scopedProvider)], .implicit, .block),
+                    "proxies": Node([Node("DIRECT")], .implicit, .block),
+                ]
+            } else {
+                workerGroup = [
+                    "name": Node(groupName),
+                    "type": "select",
+                    "include-all": self.trueNode,
+                    "proxies": Node(baseWorkerProxies, .implicit, .block),
+                ]
+            }
             sanitizedGroups.append(workerGroup)
 
             let listener: Node = [
@@ -357,9 +446,14 @@ struct BatchAIUnlockProbe: Sendable {
         config["rules"] = Node([Node("MATCH,DIRECT")], .implicit, .block)
 
         let yaml = try service.renderConfig(config)
+        let expectedProviders: Set<String> = if let scopedProvider {
+            [scopedProvider]
+        } else {
+            Set(definitions.map(\.0))
+        }
         return PreparedProbeConfig(
             yaml: yaml,
-            expectedProviders: Set(definitions.map(\.0)),
+            expectedProviders: expectedProviders,
             workerSpecs: workerSpecs)
     }
 
@@ -383,6 +477,7 @@ struct BatchAIUnlockProbe: Sendable {
         nodes: [String],
         target: BatchAIUnlockTarget,
         selectedNodes: [String: String] = [:],
+        providerName: String? = nil,
         concurrency: Int = defaultConcurrency,
         fetch: @escaping @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage,
         onEvent: @escaping @Sendable (BatchAIUnlockEvent) async -> Void) async throws
@@ -410,7 +505,8 @@ struct BatchAIUnlockProbe: Sendable {
             tempDirectory: directory,
             selectedNodes: selectedNodes,
             workerCount: workerCount,
-            secret: secret)
+            secret: secret,
+            providerName: providerName)
 
         let configFile = directory.appendingPathComponent("config.yaml")
         let logFile = directory.appendingPathComponent("probe.log")
@@ -459,21 +555,25 @@ struct BatchAIUnlockProbe: Sendable {
                         try Task.checkCancellation()
                         await onEvent(.nodeChecking(nodeName: node))
                         let startedAt = ContinuousClock.now
-                        let outcome: SiteCheckResult
+                        let outcome: (result: SiteCheckResult, googleLocation: SiteCheckResult?)
                         do {
                             try await client.requestNoResponse(.switchProxy(name: worker.groupName, target: node))
                             try Task.checkCancellation()
-                            outcome = await target.check(proxy: worker.proxyURL, fetch: fetch)
+                            outcome = await target.checkOutcome(proxy: worker.proxyURL, fetch: fetch)
                         } catch is CancellationError {
                             throw CancellationError()
                         } catch {
-                            outcome = .unreachable
+                            outcome = (.unreachable, target == .geminiAndGoogle ? .unreachable : nil)
                         }
                         try Task.checkCancellation()
                         let elapsed = ContinuousClock.now - startedAt
                         let elapsedMs = max(1, Int(elapsed.components.seconds * 1000)
                             + Int(elapsed.components.attoseconds / 1_000_000_000_000_000))
-                        await onEvent(.nodeCompleted(nodeName: node, result: outcome, elapsedMs: elapsedMs))
+                        await onEvent(.nodeCompleted(
+                            nodeName: node,
+                            result: outcome.result,
+                            googleLocation: outcome.googleLocation,
+                            elapsedMs: elapsedMs))
                     }
                 }
             }

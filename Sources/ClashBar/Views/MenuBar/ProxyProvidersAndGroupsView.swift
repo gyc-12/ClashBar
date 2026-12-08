@@ -142,22 +142,19 @@ extension ProxyTabView {
                             appViewModel.openProxyProviderEditor(entry.enabled ? .disable : .enable, name: name)
                         }
                         .disabled(!appViewModel.canStartProxyProviderEdit)
+                    }
 
+                    let providerMenuItems = self.proxyProviderMenuItems(name: name, detail: detail, entry: entry)
+                    let canOpenProviderMenu = (detail != nil && nodeCount > 0) || appViewModel.canStartProxyProviderEdit
+                    if !providerMenuItems.isEmpty {
                         self.compactIconMenu(
                             symbol: "ellipsis.circle",
                             label: tr("ui.proxy_provider.manage"),
                             tint: nativeInfo.opacity(T.Opacity.solid),
                             size: 22,
                             fontSize: T.FontSize.callout,
-                            items: [
-                                .action(tr("ui.proxy_provider.edit")) {
-                                    appViewModel.openProxyProviderEditor(.edit, name: name)
-                                },
-                                .action(tr("ui.proxy_provider.delete"), role: .destructive) {
-                                    appViewModel.openProxyProviderEditor(.delete, name: name)
-                                },
-                            ])
-                            .disabled(!appViewModel.canStartProxyProviderEdit)
+                            items: providerMenuItems)
+                            .disabled(!canOpenProviderMenu)
                     }
                 }
             }
@@ -202,10 +199,40 @@ extension ProxyTabView {
         .padding(.vertical, T.space6)
         .background(Color.primary.opacity(0.025), in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
         .background(nativeHoverRowBackground(hovered))
+        .nativeContextMenu {
+            self.proxyProviderMenuItems(name: name, detail: detail, entry: entry)
+        }
         .onHover { hoveredProviderName = self.nextHovered(
             current: hoveredProviderName,
             target: name,
             isHovering: $0) }
+    }
+
+    func proxyProviderMenuItems(name: String, detail: ProviderDetail?, entry: NativeProxyProvider?) -> [CompactMenuItem] {
+        let model = self.appViewModel
+        let hasNodes = !(detail?.proxies ?? []).isEmpty
+        var items: [CompactMenuItem] = []
+
+        if hasNodes {
+            items.append(.action(tr("ui.batch_unlock.menu_action"), symbol: "sparkles") {
+                model.batchUnlockSource = .provider(name)
+            })
+        }
+
+        if entry != nil {
+            if !items.isEmpty {
+                items.append(.separator)
+            }
+            let editDisabled = !model.canStartProxyProviderEdit
+            items.append(.action(tr("ui.proxy_provider.edit"), isDisabled: editDisabled, symbol: "pencil") {
+                model.openProxyProviderEditor(.edit, name: name)
+            })
+            items.append(.action(tr("ui.proxy_provider.delete"), role: .destructive, isDisabled: editDisabled, symbol: "trash") {
+                model.openProxyProviderEditor(.delete, name: name)
+            })
+        }
+
+        return items
     }
 
     enum ProviderAction {
@@ -514,7 +541,7 @@ extension ProxyTabView {
                 Task { await model.refreshGroupLatency(group) }
             },
             .action(tr("ui.batch_unlock.menu_action"), symbol: "sparkles") {
-                model.batchUnlockGroupName = group.name
+                model.batchUnlockSource = .group(group.name)
             },
             .action(tr("ui.diagnostics.group_details"), symbol: "info.circle") {
                 model.proxyGroupDetailName = group.name

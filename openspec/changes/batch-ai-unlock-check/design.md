@@ -26,7 +26,10 @@ ClashBar 已经具备两项关键基础能力：
 - **运行态一键切换**：用户点击批测结果中的「选用」按钮时，调用现有主核心 API `switchProxy(group:target:)`，与代理页手选节点行为完全一致，不影响原生配置文件。
 
 ### 2. 多 Worker Listener 并发路由机制
-- 在临时配置中为每个并发 Worker（默认 `min(5, nodes.count)`）生成一个内部 `select` 策略组 `__clashbar_unlock_<i>`（配置 `include-all: true` 并显式列出既有策略组名与 `DIRECT`，以同时覆盖内联节点、订阅提供者节点与嵌套子组），并绑定一个 `127.0.0.1`、`port: 0` 的 HTTP `listener`（`name: cb-unlock-<i>`，`proxy: __clashbar_unlock_<i>`）。
+- 在临时配置中为每个并发 Worker（默认 `min(5, nodes.count)`）生成一个内部 `select` 策略组 `__clashbar_unlock_<i>`：
+  - 当测试来源为策略组时，配置 `include-all: true` 并显式列出既有策略组名与 `DIRECT`，以同时覆盖内联节点、订阅提供者节点与嵌套子组；
+  - 当测试来源为指定代理提供商（`providerName`）且该提供商存在于配置 `proxy-providers` 中时，配置 `use: [<providerName>]` 与 `proxies: [DIRECT]`，且仅等待目标提供商加载就绪，避免跨提供商同名节点冲突或无关提供商拖慢启动；
+  - 同时为每个 Worker 绑定一个 `127.0.0.1`、`port: 0` 的 HTTP `listener`（`name: cb-unlock-<i>`，`proxy: __clashbar_unlock_<i>`）。
 - 临时 mihomo 启动后，从 `probe.log` 解析 `RESTful API listening at: 127.0.0.1:<port>` 与每个 `HTTP[cb-unlock-<i>] proxy listening at: 127.0.0.1:<port>`。
 - Swift 并发 `TaskGroup` 分配 Worker 从原子游标依次领取待测节点：调用临时核心 `PUT /proxies/__clashbar_unlock_<i>` 切到该节点 → 使用对应 `http://127.0.0.1:<listenerPort>` 代理调用 `GeminiRegionProbe` / `NetworkDiagnosticsProbe` → 统计耗时并流式回调 UI。
 - 任务结束、视图关闭或用户点击停止时，取消任务立即中止进行中的 `curl` 子进程，并在 `defer` 中 `SIGKILL` 临时 mihomo 进程且删除临时目录。

@@ -766,7 +766,12 @@
 "ui.batch_unlock.menu_action" = "批量检测解锁…";
 "ui.batch_unlock.title" = "批量检测节点解锁";
 "ui.batch_unlock.group_label" = "目标策略组";
+"ui.batch_unlock.provider_label" = "目标提供商";
 "ui.batch_unlock.target_label" = "检测目标";
+"ui.batch_unlock.target.gemini_and_google" = "Gemini + 送中";
+"ui.batch_unlock.target.google_location" = "Google 送中";
+"ui.batch_unlock.target.chatgpt" = "ChatGPT";
+"ui.batch_unlock.target.claude" = "Claude";
 "ui.batch_unlock.skip_timed_out" = "跳过已知超时节点";
 "ui.batch_unlock.skipped_count" = "已跳过 %d 个";
 "ui.batch_unlock.node_count" = "共 %d 个待测节点";
@@ -778,14 +783,28 @@
 "ui.batch_unlock.retest" = "重新检测";
 "ui.batch_unlock.stop" = "停止检测";
 "ui.batch_unlock.copy_unlocked" = "复制已解锁 (%d)";
+"ui.batch_unlock.copy_clean" = "复制未送中 (%d)";
 "ui.batch_unlock.copied_log" = "已复制 %@ 解锁节点列表（共 %d 个）";
 "ui.batch_unlock.copied_banner" = "%@ 已解锁节点（%d 个）";
 "ui.batch_unlock.filter.all" = "全部";
 "ui.batch_unlock.filter.unlocked" = "已解锁";
+"ui.batch_unlock.filter.clean" = "未送中";
+"ui.batch_unlock.filter.google_cn" = "已送中";
 "ui.batch_unlock.filter.restricted" = "受限";
 "ui.batch_unlock.filter.failed" = "异常";
+"ui.batch_unlock.google_clean" = "未送中 (%@)";
+"ui.batch_unlock.google_cn" = "已送中 (CN)";
+"ui.batch_unlock.google_clean_short" = "未送中 %@";
+"ui.batch_unlock.google_cn_short" = "已送中 CN";
+"ui.batch_unlock.google_unknown_short" = "Google 未知";
+"ui.batch_unlock.google_error_short" = "Google 异常";
+"ui.batch_unlock.gemini_supported_short" = "Gemini %@";
+"ui.batch_unlock.gemini_restricted_short" = "Gemini 限 %@";
+"ui.batch_unlock.gemini_restricted_plain" = "Gemini 受限";
+"ui.batch_unlock.gemini_unknown_short" = "Gemini 待定";
 "ui.batch_unlock.search_placeholder" = "搜索节点名称";
 "ui.batch_unlock.empty_nodes" = "当前策略组没有可检测的代理节点（已自动跳过 DIRECT/REJECT 等内置项）。";
+"ui.batch_unlock.empty_provider_nodes" = "当前代理提供商没有可检测的节点（可能尚未加载或已全部跳过）。";
 "ui.batch_unlock.empty_filtered" = "当前筛选条件下暂无节点";
 "ui.batch_unlock.status.pending" = "等待中";
 "ui.batch_unlock.status.checking" = "检测中";
@@ -833,3 +852,12 @@
 "ui.traffic_stats.clear_message" = "将删除「%@」的历史流量统计。此操作无法撤销。";
 "ui.traffic_stats.load_failed" = "无法读取流量统计：%@";
 "ui.traffic_stats.clear_failed" = "无法清空流量统计：%@";
+
+// Switchable app icon
+"ui.settings.app_icon" = "应用图标";
+"ui.settings.app_icon.obsidian" = "钛金石墨黑";
+"ui.settings.app_icon.silver" = "陶瓷银白";
+"ui.settings.app_icon.sage" = "鼠尾草海盐青";
+"ui.settings.app_icon.slate" = "雾霾石板蓝";
+"ui.settings.app_icon.sand" = "暖陶奶油杏";
+"ui.settings.app_icon.terracotta" = "落日赤陶橙";
