@@ -8,12 +8,19 @@ actor ProxyGroupIconCache {
     private let diskDirectory: URL
     private let session: URLSession?
     private let memoryCache = NSCache<NSURL, NSData>()
+    private var memoryCacheGeneration = 0
     private var inFlightRequests: [URL: Task<Data?, Never>] = [:]
 
     init(iconDirectory: URL, session: URLSession?) {
         self.diskDirectory = iconDirectory
         self.session = session
         self.memoryCache.countLimit = 128
+        self.memoryCache.totalCostLimit = 4 * 1024 * 1024
+    }
+
+    func clearMemoryCache() {
+        self.memoryCacheGeneration &+= 1
+        self.memoryCache.removeAllObjects()
     }
 
     func imageData(for url: URL) async -> Data? {
@@ -29,6 +36,7 @@ actor ProxyGroupIconCache {
             return data
         }
 
+        let generation = self.memoryCacheGeneration
         let data: Data?
         if let task = self.inFlightRequests[url] {
             data = await task.value
@@ -43,14 +51,16 @@ actor ProxyGroupIconCache {
         if let cached = self.memoryCache.object(forKey: url as NSURL) {
             return cached as Data
         }
-        self.remember(data, for: url)
+        if generation == self.memoryCacheGeneration {
+            self.remember(data, for: url)
+        }
         self.persist(data, to: fileURL)
         self.trimDiskCacheIfNeeded()
         return data
     }
 
     private func remember(_ data: Data, for url: URL) {
-        self.memoryCache.setObject(data as NSData, forKey: url as NSURL)
+        self.memoryCache.setObject(data as NSData, forKey: url as NSURL, cost: data.count)
     }
 
     private func cacheFileURL(for url: URL) -> URL {
@@ -164,7 +174,7 @@ struct ProxyGroupIconView: TranslatingView {
             for attempt in 0..<2 {
                 let data = await self.iconCache.imageData(for: self.url)
                 guard !Task.isCancelled else { return }
-                if let data, let image = NSImage(data: data) {
+                if let data, let image = ProxyGroupIconDecoder.displayImage(data) {
                     self.nsImage = image
                     return
                 }

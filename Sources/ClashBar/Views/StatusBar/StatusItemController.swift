@@ -218,10 +218,11 @@ final class StatusItemController: NSObject {
     private var pendingDisplay: MenuBarDisplay?
     private var pendingRenderKey: MenuBarDisplay?
     private var lastDisplayRefreshAt: Date = .distantPast
-    private var lastRenderedKey: MenuBarDisplay?
+    private var lastRenderedKey: (display: MenuBarDisplay, scale: CGFloat)?
     private var globalEventMonitor: Any?
     private var localKeyMonitor: Any?
     private var screenParametersObserver: Any?
+    private var backingPropertiesObserver: Any?
     private var lockedPanelOriginX: CGFloat?
     private var popoverHostingController: NSHostingController<StatusItemPopoverRootView>?
     private var bannerHostingController: NSHostingController<StatusItemBannerRootView>?
@@ -286,9 +287,10 @@ final class StatusItemController: NSObject {
         self.stopGlobalMonitor()
         self.stopLocalKeyMonitor()
         self.stopObservingScreenParameters()
-        self.bannerPanel.orderOut(nil)
+        self.hideBanner()
         self.unloadPopoverContent()
         self.viewModel.setPanelPresented(false)
+        self.appViewModel.releaseTransientUICaches()
         NSStatusBar.system.removeStatusItem(self.statusItem)
     }
 
@@ -434,6 +436,7 @@ final class StatusItemController: NSObject {
         self.stopLocalKeyMonitor()
         self.unloadPopoverContent()
         self.viewModel.setPanelPresented(false)
+        self.appViewModel.releaseTransientUICaches()
     }
 
     private func configurePanel() {
@@ -543,7 +546,8 @@ final class StatusItemController: NSObject {
 
     private func scheduleRefresh(display: MenuBarDisplay) {
         let renderKey = self.renderKey(for: display)
-        guard renderKey != self.lastRenderedKey else { return }
+        guard renderKey != self.lastRenderedKey?.display || self.statusItemBackingScale != self.lastRenderedKey?.scale
+        else { return }
         self.pendingDisplay = display
         self.pendingRenderKey = renderKey
         self.flushScheduledRefreshIfNeeded()
@@ -560,15 +564,25 @@ final class StatusItemController: NSObject {
     }
 
     private func refreshDisplay(_ display: MenuBarDisplay, renderKey: MenuBarDisplay) {
-        guard renderKey != self.lastRenderedKey else { return }
+        let scale = self.statusItemBackingScale
+        guard renderKey != self.lastRenderedKey?.display || scale != self.lastRenderedKey?.scale else { return }
 
-        self.statusContentView.apply(display: display)
+        self.lastRenderedKey = (renderKey, scale)
+        self.statusContentView.apply(display: display, backingScaleFactor: scale)
         self.statusItem.button?.image = self.statusContentView.image
         let requiredWidth = self.statusContentView.requiredWidth
         if abs(self.statusItem.length - requiredWidth) > 0.5 {
             self.statusItem.length = requiredWidth
         }
-        self.lastRenderedKey = renderKey
+    }
+
+    private var statusItemBackingScale: CGFloat {
+        self.statusItem.button?.window?.screen?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+    }
+
+    private func refreshDisplayForBackingScaleChange() {
+        guard self.statusItemBackingScale != self.lastRenderedKey?.scale else { return }
+        self.refreshDisplayNow()
     }
 
     private func flushScheduledRefreshIfNeeded() {
@@ -741,21 +755,37 @@ final class StatusItemController: NSObject {
     }
 
     private func observeScreenParameterChanges() {
-        self.screenParametersObserver = NotificationCenter.default.addObserver(
+        let center = NotificationCenter.default
+        self.screenParametersObserver = center.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
             object: nil,
             queue: .main)
         { [weak self] _ in
             Task { @MainActor in
                 self?.refreshPopoverMaximumHeight()
+                self?.refreshDisplayForBackingScaleChange()
+            }
+        }
+
+        self.backingPropertiesObserver = center.addObserver(
+            forName: NSWindow.didChangeBackingPropertiesNotification,
+            object: nil,
+            queue: .main)
+        { [weak self] notification in
+            guard let window = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated {
+                guard let self, window === self.statusItem.button?.window else { return }
+                self.refreshDisplayForBackingScaleChange()
             }
         }
     }
 
     private func stopObservingScreenParameters() {
-        guard let screenParametersObserver else { return }
-        NotificationCenter.default.removeObserver(screenParametersObserver)
+        let center = NotificationCenter.default
+        if let screenParametersObserver { center.removeObserver(screenParametersObserver) }
+        if let backingPropertiesObserver { center.removeObserver(backingPropertiesObserver) }
         self.screenParametersObserver = nil
+        self.backingPropertiesObserver = nil
     }
 
     private func refreshPopoverMaximumHeight() {
@@ -906,27 +936,33 @@ final class StatusItemController: NSObject {
         self.bannerDismissTask?.cancel()
         self.bannerDismissTask = nil
 
-        guard self.bannerPanel.isVisible else { return }
+        guard self.bannerPanel.isVisible || self.bannerHostingController != nil else { return }
         let hideBannerIfStillInactive = { [weak self] in
             guard let self, self.appViewModel.statusItemBanner == nil else { return }
-            self.bannerPanel.orderOut(nil)
-            self.bannerPanel.alphaValue = 0
+            self.hideBanner()
         }
 
-        guard animated else {
+        guard animated, self.bannerPanel.isVisible else {
             hideBannerIfStillInactive()
             return
         }
 
         let animationDuration = 0.16
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.16
+            context.duration = animationDuration
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             self.bannerPanel.animator().alphaValue = 0
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + animationDuration) {
             hideBannerIfStillInactive()
         }
+    }
+
+    private func hideBanner() {
+        self.bannerPanel.orderOut(nil)
+        self.bannerPanel.alphaValue = 0
+        self.bannerPanel.contentViewController = nil
+        self.bannerHostingController = nil
     }
 
     private func ensureBannerContent(_ banner: StatusItemBanner) {

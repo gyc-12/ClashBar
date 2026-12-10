@@ -69,7 +69,10 @@ final class ProxyStore: ObservableObject {
 
     var ruleItems: [RuleItem] = [] {
         willSet { self.publishChangeIfNeeded(current: self.ruleItems, next: newValue) }
+        didSet { self.ruleItemsRevision &+= 1 }
     }
+
+    private(set) var ruleItemsRevision: UInt64 = 0
 
     var isRuleProvidersRefreshing = false {
         willSet { self.publishChangeIfNeeded(current: self.isRuleProvidersRefreshing, next: newValue) }

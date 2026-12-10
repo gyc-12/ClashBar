@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class ClashBarAppDelegate: NSObject, NSApplicationDelegate {
     let appViewModel = AppViewModel(dependencies: .live)
+    private(set) lazy var commandsState = AppCommandsState(session: self.appViewModel)
     private var statusItemController: StatusItemController?
     private var windowObservers: [any NSObjectProtocol] = []
 

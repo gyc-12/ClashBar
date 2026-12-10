@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Converts unsupported-by-ImageIO SVG into the same raster cache format as other icons.
 enum ProxyGroupIconDecoder {
@@ -15,11 +16,36 @@ enum ProxyGroupIconDecoder {
     }
 
     static func isRasterImage(_ data: Data) -> Bool {
+        let options = [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: false] as CFDictionary
         guard !data.isEmpty,
-            let source = CGImageSourceCreateWithData(data as CFData, nil),
-            CGImageSourceGetCount(source) > 0
+              let source = CGImageSourceCreateWithData(data as CFData, options),
+              let identifier = CGImageSourceGetType(source) as String?,
+              UTType(identifier)?.conforms(to: .svg) != true,
+              CGImageSourceGetCount(source) > 0,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+              // Create a lazy image to reject malformed data that still has readable metadata.
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options)
         else { return false }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
+        return image.width > 0 && image.height > 0
+    }
+
+    @MainActor
+    static func displayImage(_ data: Data) -> NSImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        let thumbnailOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: self.pixelSize,
+        ] as CFDictionary
+        if let source = CGImageSourceCreateWithData(data as CFData, sourceOptions),
+           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions) {
+            let bitmap = NSBitmapImageRep(cgImage: thumbnail)
+            let image = NSImage(size: bitmap.size)
+            image.cacheMode = .never
+            image.addRepresentation(bitmap)
+            return image
+        }
+        return NSImage(data: data)
     }
 
     private static func selfContainedSVG(_ data: Data) -> Data? {

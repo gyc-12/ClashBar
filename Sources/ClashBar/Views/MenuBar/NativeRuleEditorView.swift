@@ -11,6 +11,7 @@ struct NativeRuleEditorView: TranslatingView {
     @State private var choosingPolicy = false
     @State private var error: String?
     @State private var result: NativeRuleSaveResult?
+    @State private var providerOptions: [String]
 
     init(context: NativeRuleEditorContext) {
         self.context = context
@@ -18,6 +19,7 @@ struct NativeRuleEditorView: TranslatingView {
         self._isCustom = State(initialValue: context.entry.isCustom)
         let syntax = context.entry.syntax
         self._rawMode = State(initialValue: syntax == nil || !NativeRuleSyntax.types.contains(syntax?.type ?? ""))
+        self._providerOptions = State(initialValue: Array(Set(context.document.providerNames + [syntax?.payload ?? ""])).sorted())
     }
 
     private var syntax: NativeRuleSyntax? { NativeRuleSyntax(raw: self.raw) }
@@ -50,7 +52,7 @@ struct NativeRuleEditorView: TranslatingView {
                                 if syntax.type == "RULE-SET" {
                                     Picker(self.tr("ui.native_rule.provider"),
                                            selection: Binding(get: { syntax.payload }, set: { self.update(payload: $0) })) {
-                                        ForEach(Array(Set(self.context.document.providerNames + [syntax.payload])).sorted(), id: \.self) { Text($0).tag($0) }
+                                        ForEach(self.providerOptions, id: \.self) { Text($0).tag($0) }
                                     }.labelsHidden()
                                 } else {
                                     TextField(self.tr("ui.native_rule.condition"),
@@ -65,10 +67,12 @@ struct NativeRuleEditorView: TranslatingView {
                             }
                             .appBorderedButtonStyle()
                             .popover(isPresented: self.$choosingPolicy) {
-                                RuleTargetPickerView(targets: self.targets, selected: syntax.target) { target in
+                                RuleTargetPickerView(targets: self.targets, selected: syntax.target,
+                                                     searchPlaceholder: self.tr("ui.native_rule.search_policy"),
+                                                     clearSearchLabel: self.tr("ui.action.clear_search")) { target in
                                     self.raw = (try? syntax.replacingTarget(target)) ?? self.raw
                                     self.choosingPolicy = false
-                                }.environmentObject(self.appViewModel)
+                                }
                             }
                         }
                         if syntax.supportsNoResolve { Toggle("no-resolve", isOn: self.optionBinding("no-resolve")) }
@@ -118,6 +122,9 @@ struct NativeRuleEditorView: TranslatingView {
             }
         }
         .interactiveDismissDisabled(self.appViewModel.isQuickRuleSaving)
+        .onChange(of: self.syntax?.payload) { payload in
+            self.providerOptions = Array(Set(self.context.document.providerNames + [payload ?? ""])).sorted()
+        }
     }
 
     private func update(type: String? = nil, payload: String? = nil, options: [String]? = nil) {
@@ -163,15 +170,16 @@ struct NativeRuleEditorView: TranslatingView {
 }
 
 /// Standard SwiftUI popovers support keyboard focus for the search field.
-struct RuleTargetPickerView: TranslatingView {
-    @EnvironmentObject var appViewModel: AppViewModel
+struct RuleTargetPickerView: View {
     let targets: [String]
     let selected: String
+    let searchPlaceholder: String
+    let clearSearchLabel: String
     let onSelect: (String) -> Void
     @State private var search = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            self.filterTextField(self.tr("ui.native_rule.search_policy"), text: self.$search)
+            self.filterTextField(self.searchPlaceholder, text: self.$search, clearLabel: self.clearSearchLabel)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(
@@ -197,12 +205,20 @@ struct RuleTargetPickerView: TranslatingView {
 struct NativeRulePolicyButton: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     let entry: NativeRuleEntry
-    @State private var context: NativeRuleDocument?
+    private struct PolicyContext {
+        let targets: [String]
+        let configURL: URL
+        let documentRevision: UInt64
+    }
+    @State private var context: PolicyContext?
     @State private var showing = false
     @State private var error: String?
     var body: some View {
         Button {
-            self.context = self.appViewModel.nativeRuleDocument
+            guard let document = self.appViewModel.nativeRuleDocument, let syntax = self.entry.syntax else { return }
+            self.context = PolicyContext(
+                targets: syntax.targetsSubRule ? document.subRuleNames : document.policies,
+                configURL: document.configURL, documentRevision: self.appViewModel.nativeRuleDocumentRevision)
             self.error = nil
             self.showing = true
         } label: {
@@ -220,8 +236,9 @@ struct NativeRulePolicyButton: TranslatingView {
                 if let context, let syntax = self.entry.syntax {
                     VStack(alignment: .leading, spacing: 6) {
                         RuleTargetPickerView(
-                            targets: syntax.targetsSubRule ? context.subRuleNames : context.policies,
-                            selected: syntax.target
+                            targets: context.targets, selected: syntax.target,
+                            searchPlaceholder: self.tr("ui.native_rule.search_policy"),
+                            clearSearchLabel: self.tr("ui.action.clear_search")
                         ) { target in
                             guard target != syntax.target else {
                                 self.showing = false
@@ -229,13 +246,16 @@ struct NativeRulePolicyButton: TranslatingView {
                             }
                             Task {
                                 do {
+                                    guard context.documentRevision == self.appViewModel.nativeRuleDocumentRevision,
+                                          let document = self.appViewModel.nativeRuleDocument,
+                                          document.configURL == context.configURL else { throw QuickRuleError.contextChanged }
                                     let raw = try syntax.replacingTarget(target)
                                     _ = try await self.appViewModel.saveNativeRule(
-                                        document: context, entry: self.entry, raw: raw, isCustom: self.entry.isCustom)
+                                        document: document, entry: self.entry, raw: raw, isCustom: self.entry.isCustom)
                                     self.showing = false
                                 } catch { self.error = self.appViewModel.quickRuleErrorText(error) }
                             }
-                        }.environmentObject(self.appViewModel).disabled(self.appViewModel.isQuickRuleSaving)
+                        }.disabled(self.appViewModel.isQuickRuleSaving)
                         if let error { Text(error).font(.caption).foregroundStyle(.red).padding(12).frame(width: 260) }
                     }
                 }

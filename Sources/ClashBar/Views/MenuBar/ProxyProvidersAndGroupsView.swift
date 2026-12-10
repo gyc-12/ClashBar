@@ -775,6 +775,13 @@ struct FoldableNodesList<Row: View>: View {
         let retained = self.frozenNodes.filter(available.contains)
         let known = Set(retained)
         let current = retained + self.nodes.filter { !known.contains($0) }
+        let (visibleNodes, foldedNodes) = current.reduce(into: ([String](), [String]())) { lists, node in
+            if self.folded.contains(node) {
+                lists.1.append(node)
+            } else {
+                lists.0.append(node)
+            }
+        }
         if current.isEmpty {
             Text(self.emptyText)
                 .font(.app(size: T.FontSize.caption, weight: .regular))
@@ -783,13 +790,13 @@ struct FoldableNodesList<Row: View>: View {
                 .padding(.horizontal, T.space6)
                 .padding(.vertical, T.space4)
         } else {
-            VStack(spacing: 0) {
-                ForEach(current.filter { !folded.contains($0) }, id: \.self) { node in
+            LazyVStack(spacing: 0) {
+                ForEach(visibleNodes, id: \.self) { node in
                     self.row(node).id(node)
                 }
                 if !folded.isEmpty {
                     DisclosureGroup(title, isExpanded: $expanded) {
-                        ForEach(current.filter(folded.contains), id: \.self) { node in
+                        ForEach(foldedNodes, id: \.self) { node in
                             self.row(node).id(node)
                         }
                     }.padding(.vertical, 4)

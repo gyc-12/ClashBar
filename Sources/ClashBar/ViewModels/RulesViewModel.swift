@@ -28,20 +28,23 @@ enum RulesTypeFilter: String, CaseIterable, Identifiable {
     }
 
     func matches(_ type: String?) -> Bool {
-        guard self != .all else { return true }
+        self == .all || self == Self.classify(type)
+    }
+
+    static func classify(_ type: String?) -> RulesTypeFilter {
         let normalized = type.trimmedOrEmpty.lowercased()
-        guard !normalized.isEmpty else { return self == .other }
+        guard !normalized.isEmpty else { return .other }
 
         if normalized.contains("rule-set") || normalized.contains("ruleset") {
-            return self == .ruleSet
+            return .ruleSet
         }
         if normalized.contains("domain") || normalized.contains("geosite") {
-            return self == .domain
+            return .domain
         }
         if normalized.contains("ip") || normalized.contains("geoip") {
-            return self == .ip
+            return .ip
         }
-        return self == .other
+        return .other
     }
 }
 
@@ -144,7 +147,10 @@ final class RulesViewModel: ObservableObject {
         } else {
             items.filter { rule in
                 guard policyFilter.isAll || rule.proxy.trimmedOrEmpty == policyFilter.name else { return false }
-                guard keyword.isEmpty || self.searchText(for: rule).localizedStandardContains(keyword) else {
+                guard keyword.isEmpty
+                    || rule.payload?.localizedStandardContains(keyword) == true
+                    || rule.type?.localizedStandardContains(keyword) == true
+                    || rule.proxy?.localizedStandardContains(keyword) == true else {
                     return false
                 }
                 return true
@@ -181,10 +187,7 @@ final class RulesViewModel: ObservableObject {
     private func makeTypeCounts(from rules: [RuleItem]) -> [RulesTypeFilter: Int] {
         var counts: [RulesTypeFilter: Int] = [.all: rules.count]
         for rule in rules {
-            for filter in RulesTypeFilter.allCases where filter != .all && filter.matches(rule.type) {
-                counts[filter, default: 0] += 1
-                break
-            }
+            counts[RulesTypeFilter.classify(rule.type), default: 0] += 1
         }
         return counts
     }
@@ -200,10 +203,6 @@ final class RulesViewModel: ObservableObject {
                 ? lhs.rules.count > rhs.rules.count
                 : lhs.policy.localizedStandardCompare(rhs.policy) == .orderedAscending
         }
-    }
-
-    private func searchText(for rule: RuleItem) -> String {
-        "\(rule.payload.trimmedOrEmpty) \(rule.type.trimmedOrEmpty) \(rule.proxy.trimmedOrEmpty)"
     }
 
     private func makePolicyOptions(from items: [RuleItem]) -> [RulePolicyOption] {

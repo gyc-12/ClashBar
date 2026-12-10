@@ -17,7 +17,7 @@ final class TrafficStatisticsStore: @unchecked Sendable {
             try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
             do {
                 try self.check(sqlite3_open_v2(databaseURL.path, &self.database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil))
-                try self.execute("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+                try self.execute("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA cache_size = -512;")
                 try self.execute("""
                 CREATE TABLE IF NOT EXISTS traffic_usage_buckets (
                     target_id TEXT NOT NULL, granularity INTEGER NOT NULL, bucket_ts INTEGER NOT NULL,
@@ -68,9 +68,19 @@ final class TrafficStatisticsStore: @unchecked Sendable {
         try self.queue.sync { try self.maintain(now: now) }
     }
 
+    func pageCacheSizeSetting() throws -> Int {
+        try self.queue.sync {
+            try self.withStatement("PRAGMA cache_size") { statement in
+                guard try self.nextRow(statement) else { throw DatabaseError(message: "Missing SQLite cache_size") }
+                return Int(sqlite3_column_int(statement, 0))
+            }
+        }
+    }
+
     func queryReport(targetID: String, range: TrafficStatisticsRange, filter: TrafficOutboundFilter,
                      now: Date = Date()) throws -> TrafficStatisticsReport {
         try self.queue.sync {
+            defer { _ = sqlite3_db_release_memory(self.database) }
             try self.maintainIfDue(now: now)
             // Read all report sections from the same SQLite snapshot.
             return try self.transaction(begin: "BEGIN") {
@@ -124,6 +134,7 @@ final class TrafficStatisticsStore: @unchecked Sendable {
     }
 
     private func maintain(now: Date) throws {
+        defer { _ = sqlite3_db_release_memory(self.database) }
         guard let weekAgo = self.calendar.date(byAdding: .day, value: -7, to: now),
               let retention = self.calendar.date(byAdding: .day, value: -90, to: now) else { return }
         let cutoff = Int64(TrafficStatisticsRange.day.bucketStart(for: weekAgo, calendar: self.calendar).timeIntervalSince1970)

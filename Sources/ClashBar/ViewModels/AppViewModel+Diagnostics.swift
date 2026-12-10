@@ -1,12 +1,22 @@
 import Foundation
 
+struct NativeHealthcheckCache {
+    let documentRevision: UInt64
+    let settings: [String: ProxyHealthcheckSettings]
+}
+
 @MainActor
 extension AppViewModel {
     func healthcheckSettings(for group: ProxyGroup) -> ProxyHealthcheckSettings {
         var native: ProxyHealthcheckSettings?
         if !self.isRemoteTarget, !self.pendingConfigChangeRestart, self.nativeRulesMatchRuntime,
            let document = self.nativeRuleDocument {
-            native = ProxyHealthcheckSettings.read(data: document.originalData)[group.name]
+            if self.nativeHealthcheckCache?.documentRevision != self.nativeRuleDocumentRevision {
+                self.nativeHealthcheckCache = NativeHealthcheckCache(
+                    documentRevision: self.nativeRuleDocumentRevision,
+                    settings: ProxyHealthcheckSettings.read(data: document.originalData))
+            }
+            native = self.nativeHealthcheckCache?.settings[group.name]
         }
         return ProxyHealthcheckSettings(
             url: group.testUrl ?? native?.url,

@@ -99,8 +99,8 @@ struct ApplicationRuleEditorView: TranslatingView {
                     ForEach(candidates) { candidate in
                         Button { self.select(candidate) } label: {
                             HStack(spacing: 8) {
-                                if let path = candidate.bundlePath {
-                                    Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable().frame(width: 24, height: 24)
+                                if let path = candidate.bundlePath, let icon = FileIconThumbnailCache.icon(forFile: path) {
+                                    Image(nsImage: icon).resizable().frame(width: 24, height: 24)
                                 } else { Image(systemName: "terminal").frame(width: 24) }
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(candidate.name).font(.app(size: MenuBarLayoutTokens.FontSize.callout, weight: .medium)).lineLimit(1)
@@ -139,10 +139,12 @@ struct ApplicationRuleEditorView: TranslatingView {
                 Button { self.choosingPolicy = true } label: {
                     HStack { Text(self.policy); Spacer(); Image(systemName: "chevron.up.chevron.down") }
                 }.popover(isPresented: self.$choosingPolicy) {
-                    RuleTargetPickerView(targets: self.context.document.policies, selected: self.policy) { policy in
+                    RuleTargetPickerView(targets: self.context.document.policies, selected: self.policy,
+                                         searchPlaceholder: self.tr("ui.native_rule.search_policy"),
+                                         clearSearchLabel: self.tr("ui.action.clear_search")) { policy in
                         self.policy = policy
                         self.choosingPolicy = false
-                    }.environmentObject(self.appViewModel)
+                    }
                 }
             }
             self.field(self.tr("ui.quick_rule.preview")) {

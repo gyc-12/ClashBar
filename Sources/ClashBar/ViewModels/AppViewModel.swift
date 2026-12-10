@@ -99,7 +99,27 @@ final class AppViewModel: ObservableObject {
     @Published var appliedProviderConfig: AppliedProviderConfig?
     var proxyProviderPresentationGeneration = 0
     var isProxyProviderSaving = false
-    @Published var nativeRuleDocument: NativeRuleDocument?
+    @Published var nativeRuleDocument: NativeRuleDocument? {
+        didSet {
+            guard self.nativeRuleDocument != oldValue else { return }
+            self.nativeRuleDocumentRevision &+= 1
+            self.nativeRulesPresentationCache = nil
+            self.nativeHealthcheckCache = nil
+        }
+    }
+    private(set) var nativeRuleDocumentRevision: UInt64 = 0
+    var nativeRulesPresentationCache: NativeRulesPresentationCache?
+    var nativeHealthcheckCache: NativeHealthcheckCache?
+
+    @discardableResult
+    func releaseTransientUICaches() -> Task<Void, Never> {
+        FileIconThumbnailCache.clear()
+        ConnectionsTabView.clearTextWidthCache()
+        self.nativeRulesPresentationCache = nil
+        self.nativeHealthcheckCache = nil
+        return Task { [proxyGroupIconCache] in await proxyGroupIconCache.clearMemoryCache() }
+    }
+
     @Published var nativeRuleDocumentError: String?
     @Published var nativeRuleEditorContext: NativeRuleEditorContext?
     @Published var nativeRuleSavingIndex: Int?

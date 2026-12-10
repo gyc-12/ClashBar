@@ -35,6 +35,17 @@ struct TrafficStatisticsTests {
                           appPath: path, upload: up, download: down, connHits: 1)
     }
 
+    @Test func storeUses512KiBPageCacheAcrossMaintenanceAndQueries() async throws {
+        try await self.withDatabase { url in
+            let store = try TrafficStatisticsStore(databaseURL: url, now: self.now)
+            #expect(try store.pageCacheSizeSetting() == -512)
+            try store.runMaintenance(now: self.now)
+            let report = try store.queryReport(targetID: "local", range: .day, filter: .all, now: self.now)
+            #expect(report.totalUpload == 0 && report.totalDownload == 0)
+            #expect(try store.pageCacheSizeSetting() == -512)
+        }
+    }
+
     @Test func differentialCountersAndDisappearingConnections() async throws {
         try await self.withDatabase { url in
             let collector = TrafficStatisticsCollector(databaseURL: url)

@@ -440,7 +440,7 @@ struct BatchAIUnlockView: TranslatingView {
                 }
                 .padding(.vertical, T.space8)
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     let rows = self.filteredItems
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                         let googleBadge = self.googleBadge(for: item.status)

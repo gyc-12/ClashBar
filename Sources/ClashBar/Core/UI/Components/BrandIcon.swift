@@ -46,47 +46,78 @@ enum AppIconVariant: String, CaseIterable, Identifiable, Sendable {
 
 @MainActor
 enum BrandIcon {
-    static let image: NSImage? = loadIcon(named: "BrandLogo", fallbackFileName: "logo.png")
-    static let runImage: NSImage? = loadIcon(named: "BrandRun", fallbackFileName: "icon-run.png")
-    static let sleepImage: NSImage? = loadIcon(named: "BrandSleep", fallbackFileName: "icon-sleep.png")
-    static let tunImage: NSImage? = loadIcon(named: "BrandTun", fallbackFileName: "icon-tun.png")
-
     private static var cachedVariantImages: [AppIconVariant: NSImage] = [:]
     private(set) static var activeVariant: AppIconVariant = .obsidian
+
+    static var image: NSImage? { self.image(for: .obsidian) }
+    static var runImage: NSImage? { self.loadIcon(named: "BrandRun", fallbackFileName: "icon-run.png") }
+    static var sleepImage: NSImage? { self.loadIcon(named: "BrandSleep", fallbackFileName: "icon-sleep.png") }
+    static var tunImage: NSImage? { self.loadIcon(named: "BrandTun", fallbackFileName: "icon-tun.png") }
 
     static var activeImage: NSImage? {
         self.image(for: self.activeVariant) ?? self.image
     }
 
     static func image(for variant: AppIconVariant) -> NSImage? {
-        if variant == .obsidian {
-            return self.image
-        }
         if let cached = self.cachedVariantImages[variant] {
             return cached
         }
-        guard let loaded = self.loadIcon(named: variant.assetName, fallbackFileName: variant.fallbackFileName) else {
-            return nil
+        let thumbnail = autoreleasepool {
+            self.loadIcon(for: variant).flatMap { self.downsample($0, pixelSize: 96, pointSize: 48) }
         }
-        self.cachedVariantImages[variant] = loaded
-        return loaded
+        self.cachedVariantImages[variant] = thumbnail
+        return thumbnail
     }
 
     static func applyApplicationIcon(_ variant: AppIconVariant, syncBundleIcon: Bool = true) {
         self.activeVariant = variant
-        let resolvedImage = self.image(for: variant) ?? self.image
-        if let resolvedImage, let app = NSApp {
-            app.applicationIconImage = resolvedImage
+        if let app = NSApp {
+            autoreleasepool {
+                let source = self.loadVariantIconWithFallback(variant)
+                if let source, let icon = self.downsample(source, pixelSize: 256, pointSize: 128) {
+                    app.applicationIconImage = icon
+                }
+            }
         }
         guard syncBundleIcon else { return }
-        self.syncWritableAppBundleIcon(variant: variant, image: resolvedImage)
+        self.syncWritableAppBundleIcon(variant: variant)
+    }
+
+    static func downsample(_ image: NSImage, pixelSize: Int, pointSize: CGFloat) -> NSImage? {
+        let sourceSize = image.size
+        guard pixelSize > 0, pointSize > 0, sourceSize.width > 0, sourceSize.height > 0,
+              let rep = NSBitmapImageRep(
+                  bitmapDataPlanes: nil,
+                  pixelsWide: pixelSize, pixelsHigh: pixelSize,
+                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                  isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+
+        rep.size = NSSize(width: pointSize, height: pointSize)
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        let scale = pointSize / max(sourceSize.width, sourceSize.height)
+        let width = sourceSize.width * scale
+        let height = sourceSize.height * scale
+        let rect = NSRect(x: (pointSize - width) / 2, y: (pointSize - height) / 2, width: width, height: height)
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        context.cgContext.clear(NSRect(origin: .zero, size: rep.size))
+        image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+
+        let thumbnail = NSImage(size: rep.size)
+        thumbnail.cacheMode = .never
+        thumbnail.addRepresentation(rep)
+        return thumbnail
     }
 
     static func shouldSyncBundleIcon(bundleURL: URL, isWritable: Bool) -> Bool {
         bundleURL.pathExtension.lowercased() == "app" && isWritable
     }
 
-    private static func syncWritableAppBundleIcon(variant: AppIconVariant, image: NSImage?) {
+    private static func syncWritableAppBundleIcon(variant: AppIconVariant) {
         let bundleURL = Bundle.main.bundleURL
         let bundlePath = bundleURL.path
         guard self.shouldSyncBundleIcon(
@@ -95,20 +126,28 @@ enum BrandIcon {
         else {
             return
         }
-        // Resetting to default (.obsidian) clears custom Finder icon metadata so the built-in .icns is used cleanly.
-        let iconToSet: NSImage? = variant == .obsidian ? nil : image
-        _ = NSWorkspace.shared.setIcon(iconToSet, forFile: bundlePath, options: [])
+        autoreleasepool {
+            // Resetting to default clears custom Finder icon metadata so the built-in .icns is used.
+            let icon = variant == .obsidian ? nil : self.loadVariantIconWithFallback(variant)
+            _ = NSWorkspace.shared.setIcon(icon, forFile: bundlePath, options: [])
+        }
+    }
+
+    private static func loadVariantIconWithFallback(_ variant: AppIconVariant) -> NSImage? {
+        self.loadIcon(for: variant) ?? (variant == .obsidian ? nil : self.loadIcon(for: .obsidian))
+    }
+
+    private static func loadIcon(for variant: AppIconVariant) -> NSImage? {
+        self.loadIcon(named: variant.assetName, fallbackFileName: variant.fallbackFileName)
     }
 
     private static func loadIcon(named name: String, fallbackFileName: String) -> NSImage? {
+        // Bundle lookup keeps the source local instead of registering it in NSImage's named image cache.
         for bundle in AppResourceBundleLocator.candidateBundles() {
             if let image = bundle.image(forResource: NSImage.Name(name)) {
+                image.cacheMode = .never
                 return image
             }
-        }
-
-        if let image = NSImage(named: NSImage.Name(name)) {
-            return image
         }
 
         let candidateRelativePaths = [

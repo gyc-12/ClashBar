@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -11,7 +12,7 @@ struct ClashBarApp: App {
                 .frame(width: 0, height: 0)
         }
         .commands {
-            AppCommands(session: self.appDelegate.appViewModel, appDelegate: self.appDelegate)
+            AppCommands(state: self.appDelegate.commandsState, appDelegate: self.appDelegate)
         }
     }
 }
@@ -34,9 +35,62 @@ private struct SettingsWindowSuppressor: NSViewRepresentable {
     }
 }
 
+@MainActor
+final class AppCommandsState: ObservableObject {
+    struct Snapshot: Equatable {
+        let language: AppLanguage
+        let isTunEnabled: Bool
+        let isTunToggleEnabled: Bool
+        let isModeSwitchEnabled: Bool
+        let primaryCoreActionLabel: String
+        let isPrimaryCoreActionEnabled: Bool
+        let isStopEnabled: Bool
+
+        @MainActor
+        init(session: AppViewModel) {
+            self.language = session.uiLanguage
+            self.isTunEnabled = session.isTunEnabled
+            self.isTunToggleEnabled = session.isTunToggleEnabled
+            self.isModeSwitchEnabled = session.isModeSwitchEnabled
+            self.primaryCoreActionLabel = session.primaryCoreActionLabel
+            self.isPrimaryCoreActionEnabled = session.isPrimaryCoreActionEnabled && !session.isRemoteTarget
+            self.isStopEnabled = !session.isRemoteTarget && !session.isCoreActionProcessing
+        }
+    }
+
+    @Published private(set) var snapshot: Snapshot
+    private var observation: AnyCancellable?
+
+    init(session: AppViewModel) {
+        self.snapshot = Snapshot(session: session)
+        let remoteStore = session.remoteMachineStore
+        let changes = [
+            session.$uiLanguage.map { _ in () }.eraseToAnyPublisher(),
+            session.$isTunEnabled.map { _ in () }.eraseToAnyPublisher(),
+            session.$isTunSyncing.map { _ in () }.eraseToAnyPublisher(),
+            session.$statusText.map { _ in () }.eraseToAnyPublisher(),
+            session.$apiStatus.map { _ in () }.eraseToAnyPublisher(),
+            session.$coreActionState.map { _ in () }.eraseToAnyPublisher(),
+            session.$isQuickRuleSaving.map { _ in () }.eraseToAnyPublisher(),
+            remoteStore.$activeTargetID.map { _ in () }.eraseToAnyPublisher(),
+            remoteStore.$machines.map { _ in () }.eraseToAnyPublisher(),
+        ]
+        self.observation = Publishers.MergeMany(changes)
+            // Read the derived state after @Published properties have been assigned.
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak session] _ in
+                guard let self, let session else { return }
+                let next = Snapshot(session: session)
+                if next != self.snapshot { self.snapshot = next }
+            }
+    }
+}
+
 private struct AppCommands: Commands {
-    @ObservedObject var session: AppViewModel
+    @ObservedObject var state: AppCommandsState
     let appDelegate: ClashBarAppDelegate
+
+    private var session: AppViewModel { self.appDelegate.appViewModel }
 
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
@@ -54,25 +108,25 @@ private struct AppCommands: Commands {
                     guard self.session.isSystemProxyEnabled == target else { return }
                     self.showBanner(
                         symbol: "network",
-                        title: self.tr("ui.quick.system_proxy"),
-                        detail: self.tr(target ? "log.system_proxy.enabled" : "log.system_proxy.disabled"))
+                        title: self.session.tr("ui.quick.system_proxy"),
+                        detail: self.session.tr(target ? "log.system_proxy.enabled" : "log.system_proxy.disabled"))
                 }
             }
             .keyboardShortcut("s", modifiers: .command)
 
-            Button(self.session.isTunEnabled ? self.tr("ui.action.disable_tun") : self.tr("ui.action.enable_tun")) {
+            Button(self.state.snapshot.isTunEnabled ? self.tr("ui.action.disable_tun") : self.tr("ui.action.enable_tun")) {
                 Task {
                     let target = !self.session.isTunEnabled
                     await self.session.toggleTunMode(target)
                     guard self.session.isTunEnabled == target else { return }
                     self.showBanner(
                         symbol: "point.3.connected.trianglepath.dotted",
-                        title: self.tr("ui.quick.tun_mode"),
-                        detail: self.tr(target ? "log.tun.enabled" : "log.tun.disabled"))
+                        title: self.session.tr("ui.quick.tun_mode"),
+                        detail: self.session.tr(target ? "log.tun.enabled" : "log.tun.disabled"))
                 }
             }
             .keyboardShortcut("e", modifiers: .command)
-            .disabled(!self.session.isTunToggleEnabled)
+            .disabled(!self.state.snapshot.isTunToggleEnabled)
 
             Divider()
 
@@ -83,12 +137,12 @@ private struct AppCommands: Commands {
                         guard self.session.currentMode == entry.mode else { return }
                         self.showBanner(
                             symbol: entry.symbol,
-                            title: self.tr("ui.banner.mode.title"),
-                            detail: self.tr(entry.key))
+                            title: self.session.tr("ui.banner.mode.title"),
+                            detail: self.session.tr(entry.key))
                     }
                 }
                 .keyboardShortcut(entry.shortcut, modifiers: [.control, .command])
-                .disabled(!self.session.isModeSwitchEnabled)
+                .disabled(!self.state.snapshot.isModeSwitchEnabled)
             }
 
             Divider()
@@ -103,7 +157,7 @@ private struct AppCommands: Commands {
 
             Divider()
 
-            Button(self.session.primaryCoreActionLabel) {
+            Button(self.state.snapshot.primaryCoreActionLabel) {
                 let title = self.session.primaryCoreActionLabel
                 let symbol = self.session.primaryCoreActionIconName
                 Task {
@@ -113,7 +167,7 @@ private struct AppCommands: Commands {
                 }
             }
             .keyboardShortcut("r", modifiers: [.command, .shift])
-            .disabled(!self.session.isPrimaryCoreActionEnabled || self.session.isRemoteTarget)
+            .disabled(!self.state.snapshot.isPrimaryCoreActionEnabled)
 
             Button(self.tr("ui.action.stop")) {
                 Task {
@@ -121,12 +175,12 @@ private struct AppCommands: Commands {
                     guard !self.session.isRuntimeRunning else { return }
                     self.showBanner(
                         symbol: "stop.fill",
-                        title: self.tr("ui.action.stop"),
+                        title: self.session.tr("ui.action.stop"),
                         detail: self.session.selectedConfigName)
                 }
             }
             .keyboardShortcut(".", modifiers: [.command, .shift])
-            .disabled(self.session.isRemoteTarget || self.session.isCoreActionProcessing)
+            .disabled(!self.state.snapshot.isStopEnabled)
         }
 
         CommandMenu("Panel") {
@@ -162,6 +216,6 @@ private struct AppCommands: Commands {
     ]
 
     private func tr(_ key: String) -> String {
-        L10n.t(key, language: self.session.uiLanguage)
+        L10n.t(key, language: self.state.snapshot.language)
     }
 }

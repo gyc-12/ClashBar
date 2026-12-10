@@ -30,7 +30,15 @@ struct ConnectionsTabView: TranslatingView {
                 - T.space6
     }
 
-    private static var textWidthCache: [String: CGFloat] = [:]
+    static let textWidthCache: NSCache<NSString, NSNumber> = {
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 512
+        return cache
+    }()
+
+    static func clearTextWidthCache() {
+        self.textWidthCache.removeAllObjects()
+    }
 
     var body: some View {
         let connections = self.viewModel.visibleConnections
@@ -518,15 +526,15 @@ struct ConnectionsTabView: TranslatingView {
     }
 
     func connectionsMonospacedTextWidth(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
-        let cacheKey = "\(text)\0\(size)\0\(weight.rawValue)"
-        if let cached = Self.textWidthCache[cacheKey] {
-            return cached
+        let cacheKey = "\(text)\0\(size)\0\(weight.rawValue)" as NSString
+        if let cached = Self.textWidthCache.object(forKey: cacheKey) {
+            return CGFloat(cached.doubleValue)
         }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedSystemFont(ofSize: size, weight: weight),
         ]
         let width = ceil((text as NSString).size(withAttributes: attributes).width)
-        Self.textWidthCache[cacheKey] = width
+        Self.textWidthCache.setObject(NSNumber(value: Double(width)), forKey: cacheKey)
         return width
     }
 

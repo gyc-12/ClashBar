@@ -449,8 +449,9 @@ private extension TranslatingView {
 
     @ViewBuilder
     func trafficIcon(_ entry: TrafficDrilldownEntry, dimension: TrafficRankingDimension) -> some View {
-        if dimension == .apps, !self.appViewModel.isRemoteTarget, entry.path.hasPrefix("/"), FileManager.default.fileExists(atPath: entry.path) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: entry.path))
+        if dimension == .apps, !self.appViewModel.isRemoteTarget, entry.path.hasPrefix("/"),
+           FileManager.default.fileExists(atPath: entry.path), let icon = FileIconThumbnailCache.icon(forFile: entry.path) {
+            Image(nsImage: icon)
                 .resizable().frame(width: 24, height: 24).accessibilityHidden(true)
         } else {
             IconBadge(symbol: dimension == .apps ? "app" : "globe", tint: self.nativeInfo)

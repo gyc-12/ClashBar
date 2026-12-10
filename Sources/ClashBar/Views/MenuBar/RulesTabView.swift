@@ -8,8 +8,6 @@ struct RulesTabView: TranslatingView {
     @EnvironmentObject var proxyStore: ProxyStore
     @StateObject private var viewModel = RulesViewModel()
     @AppStorage("clashbar.rules.group_by_policy.v1") private var storedGroupByPolicy = false
-    @State private var hoveredRuleKey: String?
-    @State private var hoveredGroupPolicy: String?
     @State private var groupExpansion = RulesGroupExpansionState()
     @FocusState private var isSearchFocused: Bool
 
@@ -33,13 +31,19 @@ struct RulesTabView: TranslatingView {
         let output = self.viewModel.output
         let visibleRules = output.rules
         let providerLookup = output.providerLookup
+        let sourceItems = self.sourceItems
+        let sourceCount = sourceItems.count
+        let showsEditColumn = !self.appViewModel.isRemoteTarget
+            && !self.runtimeNavigation && sourceItems.contains { $0.nativeEntry != nil }
+        let matchesRuntime = self.appViewModel.nativeRulesMatchRuntime
+        let displayedRulesEmpty = visibleRules.isEmpty && self.appViewModel.displayedRuleItems.isEmpty
 
         return LazyVStack(alignment: .leading, spacing: T.space8, pinnedViews: [.sectionHeaders]) {
-            self.rulesSummary
+            self.rulesSummary(sourceCount: sourceCount, matchesRuntime: matchesRuntime)
             Section {
                 Group {
                     if visibleRules.isEmpty {
-                        self.rulesEmptyState
+                        self.rulesEmptyState(displayedRulesEmpty: displayedRulesEmpty)
                     } else if self.viewModel.groupByPolicy {
                         self.groupedRulesList(groups: output.groups, providerLookup: providerLookup)
                     } else {
@@ -48,7 +52,7 @@ struct RulesTabView: TranslatingView {
                 }
                 .appSectionCard(padding: T.space4)
             } header: {
-                self.rulesToolbar
+                self.rulesToolbar(sourceCount: sourceCount, showsEditColumn: showsEditColumn)
             }
         }
         .onAppear {
@@ -57,10 +61,9 @@ struct RulesTabView: TranslatingView {
             self.appViewModel.refreshNativeRuleDocument()
             self.refreshData()
         }
-        .onChange(of: self.appViewModel.nativeRuleDocument) { _ in self.refreshData() }
-        .onChange(of: self.appViewModel.selectedConfigName) { _ in self.appViewModel.refreshNativeRuleDocument(); self.refreshData() }
+        .onChange(of: self.appViewModel.selectedConfigName) { _ in self.appViewModel.refreshNativeRuleDocument() }
         .onChange(of: self.viewModel.customOnly) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
-        .onChange(of: self.proxyStore.ruleItems) { _ in self.refreshData() }
+        .onChange(of: self.appViewModel.nativeRulesPresentationCache?.key) { _ in self.refreshData() }
         .onChange(of: self.proxyStore.ruleProviders) { _ in self.refreshData() }
         .onChange(of: self.viewModel.filterText) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
         .onChange(of: self.viewModel.typeFilter) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
@@ -77,10 +80,10 @@ struct RulesTabView: TranslatingView {
         }
     }
 
-    private var rulesSummary: some View {
+    private func rulesSummary(sourceCount: Int, matchesRuntime: Bool) -> some View {
         self.tabControlCard {
             HStack(spacing: T.space4) {
-                self.rulesStatChip(title: self.tr("ui.rule.stats.rules"), value: "\(self.sourceItems.count)")
+                self.rulesStatChip(title: self.tr("ui.rule.stats.rules"), value: "\(sourceCount)")
                 self.rulesStatChip(title: self.tr("ui.rule.stats.sets"),
                                    value: "\(self.appViewModel.isRemoteTarget || self.runtimeNavigation ? self.proxyStore.providerRuleCount : self.appViewModel.nativeRuleDocument?.providerNames.count ?? 0)")
                 Spacer(minLength: 0)
@@ -103,8 +106,8 @@ struct RulesTabView: TranslatingView {
                 HStack(spacing: T.space6) {
                     Text(self.appViewModel.selectedConfigName).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
-                    SemanticTag(text: self.tr(self.appViewModel.nativeRulesMatchRuntime ? "ui.native_rule.active" : "ui.native_rule.file_only"),
-                                tint: self.appViewModel.nativeRulesMatchRuntime ? self.nativeTeal : self.nativeSecondaryLabel, monospaced: false)
+                    SemanticTag(text: self.tr(matchesRuntime ? "ui.native_rule.active" : "ui.native_rule.file_only"),
+                                tint: matchesRuntime ? self.nativeTeal : self.nativeSecondaryLabel, monospaced: false)
                 }
                 .font(.app(size: T.FontSize.caption)).foregroundStyle(.secondary)
                 if let message = self.appViewModel.nativeRuleDocumentError ?? self.appViewModel.nativeRuleSaveNotice {
@@ -122,14 +125,11 @@ struct RulesTabView: TranslatingView {
         }
     }
 
-    private var rulesToolbar: some View {
-        let showsEditColumn = !self.appViewModel.isRemoteTarget
-            && !self.runtimeNavigation
-            && self.sourceItems.contains { $0.nativeEntry != nil }
+    private func rulesToolbar(sourceCount: Int, showsEditColumn: Bool) -> some View {
         let showsPolicyColumn = !self.viewModel.groupByPolicy || showsEditColumn
 
         return self.tabControlCard {
-            self.rulesFilterControls
+            self.rulesFilterControls(sourceCount: sourceCount)
             Divider().opacity(0.45)
             HStack(spacing: 0) {
                 Color.clear.frame(width: 22)
@@ -169,7 +169,7 @@ struct RulesTabView: TranslatingView {
         self.viewModel.groupByPolicy = false
     }
 
-    private var rulesFilterControls: some View {
+    private func rulesFilterControls(sourceCount: Int) -> some View {
         VStack(alignment: .leading, spacing: T.space8) {
             HStack(spacing: T.space4) {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -183,7 +183,7 @@ struct RulesTabView: TranslatingView {
 
                 self.fractionSummaryBadge(
                     current: self.viewModel.output.rules.count,
-                    total: self.sourceItems.count)
+                    total: sourceCount)
             }
 
             HStack(spacing: T.space6) {
@@ -238,8 +238,8 @@ struct RulesTabView: TranslatingView {
     }
 
     @ViewBuilder
-    var rulesEmptyState: some View {
-        if self.hasActiveFilters, !self.appViewModel.displayedRuleItems.isEmpty {
+    func rulesEmptyState(displayedRulesEmpty: Bool) -> some View {
+        if self.hasActiveFilters, !displayedRulesEmpty {
             HStack(spacing: T.space8) {
                 Text(self.tr("ui.empty.rules.no_match"))
                     .font(.app(size: T.FontSize.body, weight: .regular))
@@ -256,7 +256,7 @@ struct RulesTabView: TranslatingView {
             .padding(.vertical, T.space8)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .center)
         } else {
-            let key = self.appViewModel.displayedRuleItems.isEmpty ? "ui.empty.rules" : "ui.empty.rules.no_match"
+            let key = displayedRulesEmpty ? "ui.empty.rules" : "ui.empty.rules.no_match"
             Text(self.tr(key))
                 .font(.app(size: T.FontSize.body, weight: .regular))
                 .foregroundStyle(nativeSecondaryLabel)
@@ -269,7 +269,7 @@ struct RulesTabView: TranslatingView {
     func flatRulesList(visibleRules: [RuleItem], providerLookup: [String: ProviderDetail]) -> some View {
         LazyVStack(spacing: 0) {
             ForEach(Array(visibleRules.enumerated()), id: \.element.id) { index, rule in
-                self.rulesRow(rule: rule, rowKey: rule.id, providerLookup: providerLookup)
+                self.rulesRow(rule: rule, providerLookup: providerLookup)
 
                 if index < visibleRules.count - 1 {
                     self.hairline
@@ -280,7 +280,7 @@ struct RulesTabView: TranslatingView {
 
     func groupedRulesList(groups: [RuleGroup], providerLookup: [String: ProviderDetail]) -> some View {
         let isFiltering = self.hasActiveFilters
-        return VStack(spacing: 0) {
+        return LazyVStack(spacing: 0) {
             ForEach(groups) { group in
                 self.policyGroupHeader(group, isFiltering: isFiltering)
 
@@ -290,7 +290,6 @@ struct RulesTabView: TranslatingView {
                     ForEach(group.rules) { rule in
                         self.rulesRow(
                             rule: rule,
-                            rowKey: rule.id,
                             providerLookup: providerLookup,
                             showsPolicy: false)
 
@@ -303,40 +302,39 @@ struct RulesTabView: TranslatingView {
 
     func policyGroupHeader(_ group: RuleGroup, isFiltering: Bool) -> some View {
         let expanded = self.groupExpansion.isExpanded(group.policy, isFiltering: isFiltering)
-        let hovered = self.hoveredGroupPolicy == group.policy
         let name = group.policy.trimmedNonEmpty ?? self.tr("ui.common.na")
 
-        return Button {
-            self.groupExpansion.toggle(group.policy, isFiltering: isFiltering)
-        } label: {
-            HStack(spacing: 0) {
-                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.app(size: T.FontSize.caption, weight: .bold))
-                    .foregroundStyle(hovered ? nativePrimaryLabel : nativeSecondaryLabel)
-                    .frame(width: 24, alignment: .leading)
+        return RuleHoverRow { hovered in
+            Button {
+                self.groupExpansion.toggle(group.policy, isFiltering: isFiltering)
+            } label: {
+                HStack(spacing: 0) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.app(size: T.FontSize.caption, weight: .bold))
+                        .foregroundStyle(hovered ? nativePrimaryLabel : nativeSecondaryLabel)
+                        .frame(width: 24, alignment: .leading)
 
-                Text(name)
-                    .font(.app(size: T.FontSize.body, weight: .semibold))
-                    .foregroundStyle(nativePrimaryLabel)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    Text(name)
+                        .font(.app(size: T.FontSize.body, weight: .semibold))
+                        .foregroundStyle(nativePrimaryLabel)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
 
-                Spacer(minLength: T.space4)
+                    Spacer(minLength: T.space4)
 
-                Text("\(group.rules.count)")
-                    .font(.app(size: T.FontSize.caption, weight: .bold))
-                    .foregroundStyle(nativeSecondaryLabel)
-                    .padding(.horizontal, T.space6)
-                    .padding(.vertical, T.space1)
-                    .background(nativeBadgeCapsule())
+                    Text("\(group.rules.count)")
+                        .font(.app(size: T.FontSize.caption, weight: .bold))
+                        .foregroundStyle(nativeSecondaryLabel)
+                        .padding(.horizontal, T.space6)
+                        .padding(.vertical, T.space1)
+                        .background(nativeBadgeCapsule())
+                }
+                .padding(.horizontal, T.space4)
+                .frame(height: T.rowHeight)
+                .background(nativeHoverRowBackground(hovered))
             }
-            .padding(.horizontal, T.space4)
-            .frame(height: T.rowHeight)
-            .background(nativeHoverRowBackground(hovered))
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
-        .onHover { self.hoveredGroupPolicy = self.nextHovered(
-            current: self.hoveredGroupPolicy, target: group.policy, isHovering: $0) }
     }
 
     func rulesStatChip(title: String, value: String) -> some View {
@@ -380,12 +378,10 @@ struct RulesTabView: TranslatingView {
 
     func rulesRow(
         rule: RuleItem,
-        rowKey: String,
         providerLookup: [String: ProviderDetail],
         showsPolicy: Bool = true) -> some View
     {
         let displaysPolicy = showsPolicy || rule.nativeEntry != nil
-        let hovered = self.hoveredRuleKey == rowKey
         let typeText = (rule.type.trimmedNonEmpty ?? self.tr("ui.common.na")).uppercased()
         let targetText = rule.payload.trimmedNonEmpty ?? self.tr("ui.common.na")
         let policyText = rule.proxy.trimmedNonEmpty ?? self.tr("ui.common.na")
@@ -393,75 +389,75 @@ struct RulesTabView: TranslatingView {
         let badge = self.rulePolicyBadge(for: policyText)
         let stats = self.ruleStats(payload: targetText, providerLookup: providerLookup)
 
-        return HStack(spacing: 0) {
-            Image(systemName: iconSpec.symbol)
-                .font(.app(size: T.FontSize.body, weight: .medium))
-                .foregroundStyle(iconSpec.color)
-                .frame(width: 24, alignment: .leading)
+        return RuleHoverRow { hovered in
+            HStack(spacing: 0) {
+                Image(systemName: iconSpec.symbol)
+                    .font(.app(size: T.FontSize.body, weight: .medium))
+                    .foregroundStyle(iconSpec.color)
+                    .frame(width: 24, alignment: .leading)
 
-            VStack(alignment: .leading, spacing: T.space1) {
-                Text(targetText)
-                    .font(.appMono(size: T.FontSize.callout, weight: .medium))
-                    .foregroundStyle(nativePrimaryLabel)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                HStack(spacing: T.space4) {
-                    if let entry = rule.nativeEntry {
-                        Text("#\(entry.index + 1)").font(.appMono(size: T.FontSize.micro)).foregroundStyle(.secondary)
-                        if entry.isCustom {
-                            Image(systemName: "star.fill").font(.app(size: T.FontSize.micro)).foregroundStyle(self.nativeTeal)
-                                .help(self.tr("ui.native_rule.custom_short"))
+                VStack(alignment: .leading, spacing: T.space1) {
+                    Text(targetText)
+                        .font(.appMono(size: T.FontSize.callout, weight: .medium))
+                        .foregroundStyle(nativePrimaryLabel)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    HStack(spacing: T.space4) {
+                        if let entry = rule.nativeEntry {
+                            Text("#\(entry.index + 1)").font(.appMono(size: T.FontSize.micro)).foregroundStyle(.secondary)
+                            if entry.isCustom {
+                                Image(systemName: "star.fill").font(.app(size: T.FontSize.micro)).foregroundStyle(self.nativeTeal)
+                                    .help(self.tr("ui.native_rule.custom_short"))
+                            }
                         }
+                        SemanticTag(text: typeText, tint: iconSpec.color)
                     }
-                    SemanticTag(text: typeText, tint: iconSpec.color)
                 }
-            }
-            .frame(width: displaysPolicy ? 132 : 132 + 90 + T.space6, alignment: .leading)
-            .padding(.trailing, T.space6)
+                .frame(width: displaysPolicy ? 132 : 132 + 90 + T.space6, alignment: .leading)
+                .padding(.trailing, T.space6)
 
-            if displaysPolicy {
-                if let entry = rule.nativeEntry, entry.syntax != nil {
-                    NativeRulePolicyButton(entry: entry).environmentObject(self.appViewModel)
-                        .frame(width: 90, alignment: .leading)
-                } else {
-                    Text(policyText).font(.app(size: T.FontSize.caption, weight: .medium))
-                        .foregroundStyle(badge.color).lineLimit(1).frame(width: 90, alignment: .leading)
+                if displaysPolicy {
+                    if let entry = rule.nativeEntry, entry.syntax != nil {
+                        NativeRulePolicyButton(entry: entry).environmentObject(self.appViewModel)
+                            .frame(width: 90, alignment: .leading)
+                    } else {
+                        Text(policyText).font(.app(size: T.FontSize.caption, weight: .medium))
+                            .foregroundStyle(badge.color).lineLimit(1).frame(width: 90, alignment: .leading)
+                    }
                 }
-            }
 
-            VStack(alignment: .trailing, spacing: T.space1) {
-                Text(rule.statistics?.hitCount.map { "\($0)" } ?? "—")
-                    .font(.app(size: T.FontSize.body, weight: .regular))
-                    .foregroundStyle(rule.statistics != nil ? nativeSecondaryLabel : nativeTertiaryLabel)
-                if let date = rule.statistics?.hitAt {
-                    LatencyAgeView(sample: ProxyLatencySample(delay: 1, time: date), language: self.language, showsStaleness: false)
-                } else if stats.hasProvider {
-                    Text(self.tr("ui.diagnostics.provider_entries", stats.count)).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                VStack(alignment: .trailing, spacing: T.space1) {
+                    Text(rule.statistics?.hitCount.map { "\($0)" } ?? "—")
+                        .font(.app(size: T.FontSize.body, weight: .regular))
+                        .foregroundStyle(rule.statistics != nil ? nativeSecondaryLabel : nativeTertiaryLabel)
+                    if let date = rule.statistics?.hitAt {
+                        LatencyAgeView(sample: ProxyLatencySample(delay: 1, time: date), language: self.language, showsStaleness: false)
+                    } else if stats.hasProvider {
+                        Text(self.tr("ui.diagnostics.provider_entries", stats.count)).font(.system(size: 9)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .help(self.ruleStatisticsHelp(rule, providerCount: stats.hasProvider ? stats.count : nil))
+                if let entry = rule.nativeEntry {
+                    self.compactIconButton(
+                        symbol: "pencil",
+                        label: self.tr("ui.native_rule.edit"),
+                        tint: self.nativeInfo.opacity(T.Opacity.solid),
+                        size: T.compactRowHeight,
+                        fontSize: T.FontSize.callout)
+                    {
+                        self.appViewModel.openNativeRuleEditor(entry)
+                    }
+                    .padding(.leading, T.space2)
+                    .disabled(!self.appViewModel.canEditQuickRules)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .help(self.ruleStatisticsHelp(rule, providerCount: stats.hasProvider ? stats.count : nil))
-            if let entry = rule.nativeEntry {
-                self.compactIconButton(
-                    symbol: "pencil",
-                    label: self.tr("ui.native_rule.edit"),
-                    tint: self.nativeInfo.opacity(T.Opacity.solid),
-                    size: T.compactRowHeight,
-                    fontSize: T.FontSize.callout)
-                {
-                    self.appViewModel.openNativeRuleEditor(entry)
-                }
-                .padding(.leading, T.space2)
-                .disabled(!self.appViewModel.canEditQuickRules)
-            }
+            .padding(.horizontal, T.space4)
+            .frame(height: T.rowHeight)
+            .background(nativeHoverRowBackground(hovered))
+            .help(rule.nativeEntry?.raw ?? "\(typeText),\(targetText),\(policyText)")
+            .nativeContextMenu { self.ruleRowMenuItems(rule) }
         }
-        .padding(.horizontal, T.space4)
-        .frame(height: T.rowHeight)
-        .background(nativeHoverRowBackground(hovered))
-        .help(rule.nativeEntry?.raw ?? "\(typeText),\(targetText),\(policyText)")
-        .onHover { self.hoveredRuleKey = self.nextHovered(
-            current: self.hoveredRuleKey, target: rowKey, isHovering: $0) }
-        .nativeContextMenu { self.ruleRowMenuItems(rule) }
     }
 
     private func ruleRowMenuItems(_ rule: RuleItem) -> [CompactMenuItem] {
@@ -539,5 +535,15 @@ struct RulesTabView: TranslatingView {
                 hasProvider: true)
         }
         return (count: 0, updatedText: nil, hasProvider: false)
+    }
+}
+
+private struct RuleHoverRow<Content: View>: View {
+    @State private var isHovered = false
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        self.content(self.isHovered)
+            .onHover { self.isHovered = $0 }
     }
 }

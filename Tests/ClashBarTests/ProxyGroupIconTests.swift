@@ -77,6 +77,22 @@ struct ProxyGroupIconDecoderTests {
         #expect(await ProxyGroupIconDecoder.normalizedData(data) == nil)
     }
 
+    @Test func displaysThumbnailWithoutChangingRasterData() async throws {
+        let source = try #require(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 512, pixelsHigh: 256,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try #require(source.representation(using: .png, properties: [:]))
+        #expect(await ProxyGroupIconDecoder.normalizedData(png) == png)
+        #expect(!ProxyGroupIconDecoder.isRasterImage(png.prefix(33)))
+
+        let thumbnail = try #require(ProxyGroupIconDecoder.displayImage(png))
+        #expect(thumbnail.representations.count == 1)
+        let representation = try #require(thumbnail.representations.first)
+        #expect(representation.pixelsWide == 64)
+        #expect(representation.pixelsHigh == 32)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CLASHBAR_TEST_ICON_DIR"] != nil))
     func realConfigurationIconsRenderAndProduceContactSheet() async throws {
         let folder = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CLASHBAR_TEST_ICON_DIR"]))
@@ -257,5 +273,27 @@ struct ProxyGroupIconCacheTests {
         IconURLProtocol.responses.set(.init(status: 200, data: png, contentLength: png.count), for: url)
         let cache = ProxyGroupIconCache(iconDirectory: folder, session: session)
         #expect(await cache.imageData(for: url) == png)
+    }
+
+    @Test func clearingMemoryCacheReloadsTheDiskEntry() async throws {
+        let (folder, session, url) = try self.fixture()
+        defer {
+            session.invalidateAndCancel()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let png = try #require(await ProxyGroupIconDecoder.normalizedData(sampleSVG))
+        let blueSVG = Data(String(decoding: sampleSVG, as: UTF8.self).replacingOccurrences(of: "#ff0000", with: "#0000ff").utf8)
+        let updated = try #require(await ProxyGroupIconDecoder.normalizedData(blueSVG))
+        try #require(png != updated)
+        IconURLProtocol.responses.set(.init(status: 200, data: png, contentLength: png.count), for: url)
+        let cache = ProxyGroupIconCache(iconDirectory: folder, session: session)
+        try #require(await cache.imageData(for: url) == png)
+
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        try updated.write(to: #require(files.first), options: .atomic)
+        #expect(await cache.imageData(for: url) == png)
+        await cache.clearMemoryCache()
+        #expect(await cache.imageData(for: url) == updated)
+        #expect(IconURLProtocol.responses.count(url) == 1)
     }
 }

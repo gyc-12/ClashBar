@@ -5,6 +5,20 @@ struct NativeRuleSaveResult {
     let applied: Bool
 }
 
+struct NativeRulesPresentationKey: Equatable {
+    let documentRevision: UInt64
+    let ruleItemsRevision: UInt64
+    let isRemoteTarget: Bool
+    let isRunning: Bool
+    let lastSuccessfulConfigPath: String?
+}
+
+struct NativeRulesPresentationCache {
+    let key: NativeRulesPresentationKey
+    let matchesRuntime: Bool
+    var items: [RuleItem]?
+}
+
 @MainActor
 extension AppViewModel {
     var nativeRuleService: NativeRuleService {
@@ -12,9 +26,17 @@ extension AppViewModel {
     }
 
     var displayedRuleItems: [RuleItem] {
+        self.updateNativeRulesPresentationCache()
+        if let items = self.nativeRulesPresentationCache?.items { return items }
+        let items = self.makeDisplayedRuleItems()
+        self.nativeRulesPresentationCache?.items = items
+        return items
+    }
+
+    private func makeDisplayedRuleItems() -> [RuleItem] {
         if self.isRemoteTarget { return self.ruleItems }
         guard let document = self.nativeRuleDocument else { return [] }
-        guard self.nativeRulesMatchRuntime else { return document.entries.map(\.item) }
+        guard self.nativeRulesPresentationCache?.matchesRuntime == true else { return document.entries.map(\.item) }
         return zip(document.entries, self.ruleItems).map { entry, runtime in
             let item = entry.item
             return RuleItem(type: item.type, payload: item.payload, proxy: item.proxy,
@@ -23,10 +45,27 @@ extension AppViewModel {
     }
 
     var nativeRulesMatchRuntime: Bool {
-        guard !self.isRemoteTarget, self.processManager.isRunning, let document = self.nativeRuleDocument else {
-            return false
+        self.updateNativeRulesPresentationCache()
+        return self.nativeRulesPresentationCache?.matchesRuntime == true
+    }
+
+    private func updateNativeRulesPresentationCache() {
+        // Read directly mutable runtime/defaults state on every access. Revisions
+        // cover whole-value assignment and Array/Optional writeback mutations.
+        let key = NativeRulesPresentationKey(
+            documentRevision: self.nativeRuleDocumentRevision,
+            ruleItemsRevision: self.proxyStore.ruleItemsRevision,
+            isRemoteTarget: self.isRemoteTarget,
+            isRunning: self.processManager.isRunning,
+            lastSuccessfulConfigPath: self.defaults.string(forKey: self.lastSuccessfulConfigPathKey))
+        guard self.nativeRulesPresentationCache?.key != key else { return }
+        let matchesRuntime: Bool
+        if !key.isRemoteTarget, key.isRunning, let document = self.nativeRuleDocument {
+            matchesRuntime = self.isActiveRuleDocument(document) && document.matchesRuntime(self.ruleItems)
+        } else {
+            matchesRuntime = false
         }
-        return self.isActiveRuleDocument(document) && document.matchesRuntime(self.ruleItems)
+        self.nativeRulesPresentationCache = NativeRulesPresentationCache(key: key, matchesRuntime: matchesRuntime)
     }
 
     func isSelectedRoutingConfig(_ config: URL) -> Bool {
