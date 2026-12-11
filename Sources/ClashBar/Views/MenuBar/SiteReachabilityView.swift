@@ -101,7 +101,12 @@ private struct SiteCheckRows<RoutePicker: View>: TranslatingView {
             await withTaskGroup(of: Void.self) { groupTasks in
                 groupTasks.addTask { [client, proxyHost] in
                     let result: EgressCheckResult = if let client {
-                        await NetworkDiagnosticsProbe.checkEgress(client: client, host: proxyHost)
+                        await NetworkDiagnosticsProbe.checkEgress(client: client, host: proxyHost, onBase: { base in
+                            await MainActor.run {
+                                guard !Task.isCancelled else { return }
+                                egress = base
+                            }
+                        })
                     } else {
                         .controllerError
                     }
@@ -180,6 +185,9 @@ private struct SiteCheckRows<RoutePicker: View>: TranslatingView {
                 Text(tr("ui.sites.egress_ipv4"))
                 Spacer()
                 self.egressIPv4Label
+            }
+            if case let .resolved(ipv4, _) = egress, let detail = ipv4?.intelligence {
+                EgressIntelligenceTags(info: detail).environmentObject(appViewModel)
             }
             HStack {
                 Text(tr("ui.sites.egress_ipv6"))
@@ -339,5 +347,41 @@ private struct SiteCheckRows<RoutePicker: View>: TranslatingView {
         case .unreachable: Text(tr("ui.sites.unreachable")).foregroundStyle(nativeWarning)
         case .controllerError: Text(tr("ui.sites.controller_error")).foregroundStyle(nativeWarning)
         }
+    }
+}
+
+private struct EgressIntelligenceTags: TranslatingView {
+    @EnvironmentObject var appViewModel: AppViewModel
+    let info: EgressIPIntelligence
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if info.ipType != .unknown {
+                SemanticTag(text: tr("ui.egress.type." + info.ipType.rawValue), tint: info.ipType == .residential ? nativePositive : nativeInfo)
+            }
+            switch info.ipOrigin {
+            case let .native(country): SemanticTag(text: tr("ui.egress.native", country), tint: nativePositive)
+            case let .broadcast(asn, location):
+                if let asn, let location {
+                    SemanticTag(text: tr("ui.egress.broadcast", asn, location), tint: nativeWarning)
+                } else if let location {
+                    SemanticTag(text: tr("ui.egress.broadcast_code", location), tint: nativeWarning)
+                } else {
+                    SemanticTag(text: tr("ui.egress.broadcast_plain"), tint: nativeWarning)
+                }
+            case .unknown: EmptyView()
+            }
+            if info.riskLevel != .unknown {
+                SemanticTag(text: tr("ui.egress.risk." + info.riskLevel.rawValue), tint: info.riskLevel == .high ? nativeCritical : info.riskLevel == .clean ? nativePositive : nativeInfo)
+            }
+            if info.ipType == .unknown, info.ipOrigin == .unknown, info.riskLevel == .unknown {
+                Image(systemName: "info.circle").accessibilityLabel(tr("ui.egress.details"))
+            }
+        }.help(tooltip).accessibilityHint(tooltip)
+    }
+    private var tooltip: String {
+        let flags = info.riskFlags.map { tr("ui.egress.flag." + $0.rawValue) }.joined(separator: ", ")
+        return [info.asnNumber, info.asnOrg, flags.trimmedNonEmpty, info.abuserScore.map { tr("ui.egress.score", $0) },
+                info.ipOrigin == .unknown ? nil : tr("ui.egress.origin_hint")].compactMap { $0 }.joined(separator: "\n")
     }
 }

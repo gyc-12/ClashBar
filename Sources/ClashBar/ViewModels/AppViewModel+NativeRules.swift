@@ -84,9 +84,11 @@ extension AppViewModel {
         guard !self.isRemoteTarget, let url = self.configService.selectedConfig else {
             self.nativeRuleDocument = nil
             self.nativeRuleDocumentError = nil
+            self.nativeSnifferSnapshot = nil
             self.nativeDNSSnapshot = nil
             return
         }
+        self.nativeSnifferSnapshot = try? NativeSnifferSettingsService().read(configURL: url)
         self.nativeDNSSnapshot = try? NativeDNSSettingsService().read(configURL: url)
         do {
             self.nativeRuleDocument = try self.nativeRuleService.read(configURL: url)
@@ -99,7 +101,7 @@ extension AppViewModel {
 
     func applyNativeDNSIPv6(_ enabled: Bool) async {
         guard !self.isRemoteTarget, !self.isQuickRuleSaving, !self.isCoreSettingSyncing, !self.isTunSyncing,
-              let url = self.configService.selectedConfig else { return }
+              self.configService.selectedConfig != nil else { return }
         self.refreshNativeRuleDocument()
         guard let snapshot = self.nativeDNSSnapshot, snapshot.dnsIPv6 != enabled else { return }
         self.isQuickRuleSaving = true
@@ -114,41 +116,57 @@ extension AppViewModel {
         do {
             let edit = try NativeDNSSettingsService().prepareDNSIPv6(enabled, snapshot: snapshot)
             guard edit.hasChanges else { return }
-            let running = self.processManager.isRunning
-            let activePath = self.appliedProviderConfig?.url ?? self.defaults.string(forKey: self.lastSuccessfulConfigPathKey)
-                .map { self.canonicalProviderPath(URL(fileURLWithPath: $0)) }
-            let activeFile = running && activePath == self.canonicalProviderPath(url)
-            let client: (any MihomoAPITransporting)? = activeFile ? try self.clientOrThrow() : nil
-            var updatedPayload = ""
-            var previousPayload = ""
-            _ = try await self.quickRuleService.commit(
-                edit,
-                validate: { path in
-                    try await self.processManager.validateConfig(configPath: path)
-                    guard !self.isRemoteTarget, self.isSelectedRoutingConfig(url) else {
-                        throw QuickRuleError.contextChanged
-                    }
-                    if let client {
-                        let latest: [String: JSONValue] = try await client.request(.getConfigs)
-                        updatedPayload = try self.quickRuleService.reloadPayload(edit.updatedData, runtime: latest)
-                        previousPayload = try self.quickRuleService.reloadPayload(edit.originalConfig, runtime: latest)
-                    }
-                },
-                didWrite: { self.acknowledgeQuickRuleConfigWrite(url) },
-                apply: {
-                    guard let client else { return }
-                    try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: updatedPayload))
-                },
-                restoreRuntime: {
-                    guard let client else { return }
-                    try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: previousPayload))
-                })
-            if activeFile { self.updateAppliedProviderConfig(after: edit) }
+            let activeFile = try await self.commitNativeSettingsEdit(edit)
             self.settingsSavedMessage = self.tr(activeFile ? "ui.settings.dns_ipv6_applied" : "ui.settings.dns_ipv6_saved_file")
             self.scheduleSettingsFeedbackAutoClearIfNeeded(message: self.settingsSavedMessage ?? "")
         } catch {
             self.settingsErrorMessage = self.quickRuleErrorText(error)
         }
+    }
+
+    func saveNativeSniffer(_ draft: NativeSnifferSettings, snapshot: NativeSnifferSnapshot) async throws {
+        guard !isRemoteTarget, !isQuickRuleSaving, !isCoreActionProcessing, !isCoreSettingSyncing, !isTunSyncing,
+              isSelectedRoutingConfig(snapshot.configURL) else { throw QuickRuleError.contextChanged }
+        isQuickRuleSaving = true
+        defer { isQuickRuleSaving = false; refreshNativeRuleDocument() }
+        let edit = try NativeSnifferSettingsService().prepare(draft, snapshot: snapshot)
+        if edit.hasChanges { _ = try await commitNativeSettingsEdit(edit) }
+    }
+
+    /// Caller holds the native configuration write lock through validation, write, reload and recovery.
+    func commitNativeSettingsEdit(_ edit: NativeRuleEdit) async throws -> Bool {
+        let url = edit.configURL
+        let running = self.processManager.isRunning
+        let activePath = self.appliedProviderConfig?.url ?? self.defaults.string(forKey: self.lastSuccessfulConfigPathKey)
+            .map { self.canonicalProviderPath(URL(fileURLWithPath: $0)) }
+        let activeFile = running && activePath == self.canonicalProviderPath(url)
+        let client: (any MihomoAPITransporting)? = activeFile ? try self.clientOrThrow() : nil
+        var updatedPayload = ""
+        var previousPayload = ""
+        _ = try await self.quickRuleService.commit(
+            edit,
+            validate: { path in
+                try await self.processManager.validateConfig(configPath: path)
+                guard !self.isRemoteTarget, self.isSelectedRoutingConfig(url) else {
+                    throw QuickRuleError.contextChanged
+                }
+                if let client {
+                    let latest: [String: JSONValue] = try await client.request(.getConfigs)
+                    updatedPayload = try self.quickRuleService.reloadPayload(edit.updatedData, runtime: latest)
+                    previousPayload = try self.quickRuleService.reloadPayload(edit.originalConfig, runtime: latest)
+                }
+            },
+            didWrite: { self.acknowledgeQuickRuleConfigWrite(url) },
+            apply: {
+                guard let client else { return }
+                try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: updatedPayload))
+            },
+            restoreRuntime: {
+                guard let client else { return }
+                try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: previousPayload))
+            })
+        if activeFile { self.updateAppliedProviderConfig(after: edit) }
+        return activeFile
     }
 
     func openNativeRuleEditor(_ entry: NativeRuleEntry) {

@@ -131,7 +131,8 @@ struct MemoryFootprintTests {
         defer { observation.cancel() }
 
         model.traffic = TrafficSnapshot(up: 100, down: 200, upTotal: nil, downTotal: nil)
-        model.connectionsStore.connectionsCount = 12
+        model.connectionsStore.applySnapshot([ConnectionSummary(id: "live", upload: nil, download: nil, start: nil,
+                                                               rule: nil, rulePayload: nil, chains: nil, metadata: nil)])
         model.errorLogs = [AppErrorLogEntry(level: "info", message: "test")]
         model.version = "refreshed"
         model.currentMode = .global

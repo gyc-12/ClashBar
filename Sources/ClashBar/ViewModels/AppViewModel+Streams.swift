@@ -35,8 +35,10 @@ extension AppViewModel {
             }
             return self.isRemoteTarget || self.processManager.isRunning
         }
-        streamCoordinator.onDisconnect = { [weak self] key, message in
+        streamCoordinator.onDisconnect = { [weak self] key, message, shouldLog in
             guard let self else { return }
+            if key == StreamKind.connections.key { self.connectionsStore.invalidateStreamSnapshot() }
+            guard shouldLog else { return }
             let label = StreamKind.allCases.first(where: { $0.key == key })?.label ?? key
             self.appendLog(
                 level: "error", message: tr("log.stream.disconnected", tr(label), message))
@@ -57,6 +59,7 @@ extension AppViewModel {
         onPayload: @escaping (Data) -> Void)
     {
         if kind == .connections {
+            self.connectionsStore.invalidateStreamSnapshot()
             currentConnectionsStreamIntervalMilliseconds = nil
         }
         if kind == .logs {
@@ -86,6 +89,7 @@ extension AppViewModel {
     func cancelStream(_ kind: StreamKind, resetReconnectState: Bool = true) {
         streamCoordinator.cancel(key: kind.key, resetReconnectState: resetReconnectState)
         if kind == .connections {
+            self.connectionsStore.invalidateStreamSnapshot()
             currentConnectionsStreamIntervalMilliseconds = nil
         }
         if kind == .logs {
@@ -139,19 +143,22 @@ extension AppViewModel {
                 try $0.makeWebSocketTask(for: .connections(interval: intervalMilliseconds))
             },
             onPayload: { [weak self] payload in
-                guard let self, targetID == self.currentTrafficStatsTargetID else { return }
-                self.handleConnectionsPayload(payload, targetID: targetID)
+                self?.handleConnectionsPayload(payload, targetID: targetID)
             })
         currentConnectionsStreamIntervalMilliseconds = intervalMilliseconds
     }
 
     func handleConnectionsPayload(_ payload: Data, targetID: String) {
+        guard !self.isConfiguringConnectionTarget, targetID == self.currentTrafficStatsTargetID else { return }
         if self.trafficStatisticsEnabled {
             self.trafficStatisticsCollector.enqueue(payload, targetID: targetID)
         }
-        guard self.isPanelPresented, self.activeMenuTab == .proxy || self.activeMenuTab == .connections,
-              let snapshot = try? self.streamJSONDecoder.decode(ConnectionsSnapshot.self, from: payload) else { return }
-        self.applyConnectionsSnapshot(snapshot)
+        guard self.isPanelPresented, self.activeMenuTab == .proxy || self.activeMenuTab == .connections else { return }
+        guard let snapshot = try? self.streamJSONDecoder.decode(ConnectionsSnapshot.self, from: payload) else {
+            self.connectionsStore.invalidateStreamSnapshot()
+            return
+        }
+        self.connectionsStore.applySnapshot(snapshot.connections)
     }
 
     func startLogsStream() {
@@ -239,17 +246,6 @@ extension AppViewModel {
         self.trafficDecodeTask = nil
         self.pendingTrafficPayload = nil
         self.lastTrafficDecodeAt = .distantPast
-    }
-
-    private func applyConnectionsSnapshot(_ snapshot: ConnectionsSnapshot) {
-        let totalCount = snapshot.totalCount
-        if connectionsStore.connectionsCount != totalCount {
-            connectionsStore.connectionsCount = totalCount
-        }
-
-        if connectionsStore.connections != snapshot.connections {
-            connectionsStore.connections = snapshot.connections
-        }
     }
 
     func startDecodableStream<Payload: Decodable>(

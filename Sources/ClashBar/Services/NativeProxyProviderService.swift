@@ -43,6 +43,7 @@ struct NativeProxyProviderDocument: Equatable {
     let entries: [NativeProxyProvider]
     let groups: [NativeProxyProviderGroup]
     let staticNodes: [String]
+    let dialerProxies: [String: String]
 
     static let builtInPolicies = ["DIRECT", "REJECT", "REJECT-DROP", "PASS"]
 
@@ -127,8 +128,15 @@ struct NativeProxyProviderService {
                 filter: group["filter"]?.string?.trimmedNonEmpty,
                 excludeFilter: group["exclude-filter"]?.string?.trimmedNonEmpty)
         }
+        let nodes = parsed.root["proxies"]?.array() ?? []
+        var dialers: [String: String] = [:]
+        for entry in nodes + parsed.groups {
+            if let name = entry["name"]?.string, let dialer = entry["dialer-proxy"]?.string?.trimmedNonEmpty {
+                dialers[name] = dialer
+            }
+        }
         return NativeProxyProviderDocument(configURL: configURL, data: data, entries: entries, groups: groups,
-            staticNodes: parsed.root["proxies"]?.array().compactMap { $0["name"]?.string } ?? [])
+            staticNodes: nodes.compactMap { $0["name"]?.string }, dialerProxies: dialers)
     }
 
     func prepare(_ action: NativeProxyProviderAction, in document: NativeProxyProviderDocument,

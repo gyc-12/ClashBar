@@ -13,7 +13,7 @@ final class StreamCoordinator {
     let disconnectLogThrottleInterval: TimeInterval
 
     var shouldReconnect: () -> Bool = { false }
-    var onDisconnect: (String, String) -> Void = { _, _ in }
+    var onDisconnect: (String, String, Bool) -> Void = { _, _, _ in }
     var onStartError: (String, Error) -> Void = { _, _ in }
 
     init(
@@ -103,9 +103,7 @@ final class StreamCoordinator {
                 }
 
                 let errorMessage = error.localizedDescription
-                if self.shouldLogDisconnect(key: key, message: errorMessage) {
-                    self.onDisconnect(key, errorMessage)
-                }
+                self.onDisconnect(key, errorMessage, self.shouldLogDisconnect(key: key, message: errorMessage))
                 self.streamWebSocketTasks[key]?.cancel(with: .goingAway, reason: nil)
                 self.streamWebSocketTasks[key] = nil
 

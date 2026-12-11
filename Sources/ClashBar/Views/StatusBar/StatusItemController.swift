@@ -371,6 +371,27 @@ final class StatusItemController: NSObject {
         { nextValue in
             Task { await appViewModel.toggleTunMode(nextValue) }
         })
+        items.append(.action(
+            appViewModel.tr("ui.quick.copy_terminal"),
+            isDisabled: !appViewModel.currentSystemProxyPortsFromState().hasEnabledPort
+                || appViewModel.localProxyCommandHostDisplay().trimmedNonEmpty == nil,
+            symbol: "terminal") { appViewModel.copyProxyCommand() })
+
+        let selectors = appViewModel.proxyGroups.lazy.filter { $0.type == "Selector" && $0.hidden != true && !$0.all.isEmpty }.prefix(6)
+        if !selectors.isEmpty { items.append(.separator) }
+        for group in selectors {
+            func abbreviated(_ text: String, limit: Int) -> String {
+                text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
+            }
+            let title = group.now.trimmedNonEmpty.map {
+                abbreviated(group.name, limit: 24) + " · " + abbreviated($0, limit: 24)
+            } ?? abbreviated(group.name, limit: 48)
+            items.append(.submenu(title, items: group.all.map { node in
+                .toggle(node, isOn: node == group.now) { _ in
+                    Task { await appViewModel.switchProxy(group: group.name, target: node) }
+                }
+            }))
+        }
 
         items.append(.separator)
         items.append(.action(

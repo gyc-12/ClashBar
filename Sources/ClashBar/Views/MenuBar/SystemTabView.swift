@@ -172,6 +172,8 @@ private struct AppIconOptionButton: View {
 }
 
 struct SystemTabView: TranslatingView {
+    @State private var showsWebDAV = false
+    @State private var snifferEditor: NativeSnifferSnapshot?
     enum ProxyCommandCopyTarget: Equatable {
         case local
         case currentEndpoint
@@ -654,6 +656,10 @@ struct SystemTabView: TranslatingView {
                     symbol: "chart.bar.xaxis",
                     isOn: self.$appViewModel.trafficStatisticsEnabled)
                 self.defaultTestURLSection
+                self.settingsToggleRow(
+                    self.tr("ui.settings.auto_close_connections"), symbol: "arrow.triangle.2.circlepath",
+                    isOn: self.$appViewModel.autoCloseConnectionsOnSwitch)
+                    .help(self.tr("ui.settings.auto_close_connections.help"))
                 self.settingsSelectionRow(.init(
                     title: self.tr("ui.settings.menu_bar_style"),
                     symbol: "menubar.rectangle",
@@ -806,6 +812,14 @@ struct SystemTabView: TranslatingView {
                 }
                 if !isRemote {
                     self.nativeDNSIPv6Row
+                    MaintenanceActionRow(title: tr("ui.sniffer.title"), symbol: "waveform.path.ecg", tint: nativeInfo,
+                                         isEnabled: appViewModel.nativeSnifferSnapshot != nil && !appViewModel.isQuickRuleSaving,
+                                         showsDivider: false) {
+                        snifferEditor = appViewModel.nativeSnifferSnapshot
+                    } trailing: {
+                        let enabled = appViewModel.nativeSnifferSnapshot?.settings.enable == true
+                        SemanticTag(text: tr(enabled ? "ui.sniffer.on" : "ui.sniffer.off"), tint: enabled ? nativePositive : nativeSecondaryLabel)
+                    }
                 }
             }
             .appSectionCard()
@@ -863,6 +877,13 @@ struct SystemTabView: TranslatingView {
                     }
                 }
 
+                if !isRemote {
+                    MaintenanceActionRow(title: tr("ui.dav.title"), symbol: "icloud.and.arrow.up", tint: nativeInfo,
+                                         isEnabled: appViewModel.configService.configDirectory != nil, showsDivider: true) {
+                        showsWebDAV = true
+                    } trailing: { Image(systemName: "chevron.right").foregroundStyle(nativeSecondaryLabel) }
+                }
+
                 MaintenanceActionRow(
                     title: self.tr(MaintenanceRowKind.openCoreDirectory.titleKey),
                     symbol: MaintenanceRowKind.openCoreDirectory.symbol,
@@ -882,6 +903,12 @@ struct SystemTabView: TranslatingView {
                 }
             }
             .appSectionCard()
+        }
+        .sheet(isPresented: $showsWebDAV) {
+            WebDAVSyncSheetView(defaults: appViewModel.defaults).environmentObject(appViewModel)
+        }
+        .sheet(item: $snifferEditor) { snapshot in
+            SnifferSettingsSheetView(snapshot: snapshot).environmentObject(appViewModel)
         }
         .onAppear {
             self.testURLDraft = self.appViewModel.defaultHealthcheckURL

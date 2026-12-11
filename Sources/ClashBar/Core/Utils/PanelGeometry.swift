@@ -9,6 +9,66 @@ struct PanelPlacement: Equatable {
     let frame: CGRect
     let lockedOriginX: CGFloat?
     let attachmentSide: PanelAttachmentSide?
+    let sideAvailableWidth: CGFloat?
+
+    init(
+        frame: CGRect,
+        lockedOriginX: CGFloat?,
+        attachmentSide: PanelAttachmentSide?,
+        sideAvailableWidth: CGFloat? = nil)
+    {
+        self.frame = frame
+        self.lockedOriginX = lockedOriginX
+        self.attachmentSide = attachmentSide
+        self.sideAvailableWidth = sideAvailableWidth
+    }
+}
+
+struct AttachedPopoverPlacementInfo: Equatable {
+    let attachmentSide: PanelAttachmentSide
+    let sideAvailableWidth: CGFloat
+    let resolvedWidth: CGFloat
+}
+
+enum AttachedCascadeLayout: Equatable {
+    case single(width: CGFloat)
+    case split(side: PanelAttachmentSide, primaryWidth: CGFloat, secondaryWidth: CGFloat)
+    case drillDown(width: CGFloat)
+
+    static let defaultPrimaryWidth: CGFloat = 320
+    static let defaultSecondaryWidth: CGFloat = 304
+    static let minimumSecondaryWidth: CGFloat = 260
+    static let dividerWidth: CGFloat = 1
+
+    var totalWidth: CGFloat {
+        switch self {
+        case let .single(width), let .drillDown(width):
+            width
+        case let .split(_, primaryWidth, secondaryWidth):
+            primaryWidth + Self.dividerWidth + secondaryWidth
+        }
+    }
+
+    static func resolve(
+        isExpanded: Bool,
+        side: PanelAttachmentSide,
+        sideAvailableWidth: CGFloat,
+        primaryWidth: CGFloat = Self.defaultPrimaryWidth,
+        secondaryWidth: CGFloat = Self.defaultSecondaryWidth,
+        minimumSecondaryWidth: CGFloat = Self.minimumSecondaryWidth,
+        dividerWidth: CGFloat = Self.dividerWidth) -> Self
+    {
+        let singleWidth = max(1, min(primaryWidth, sideAvailableWidth))
+        guard isExpanded else {
+            return .single(width: singleWidth)
+        }
+        let availableForSecondary = sideAvailableWidth - primaryWidth - dividerWidth
+        if availableForSecondary >= minimumSecondaryWidth {
+            let resolvedSecondary = min(secondaryWidth, availableForSecondary).rounded(.down)
+            return .split(side: side, primaryWidth: primaryWidth, secondaryWidth: resolvedSecondary)
+        }
+        return .drillDown(width: singleWidth)
+    }
 }
 
 struct MenuBarDropdownPlacementOptions {
@@ -84,7 +144,8 @@ struct PanelAnchorContext {
         preferredWidth: CGFloat?,
         maximumHeight: CGFloat?,
         screenPadding: CGFloat,
-        edgeOverlap: CGFloat)
+        edgeOverlap: CGFloat,
+        preferredSide: PanelAttachmentSide? = nil)
         -> PanelPlacement?
     {
         guard let hostWindowFrame else { return nil }
@@ -102,7 +163,9 @@ struct PanelAnchorContext {
         let rightAvailable = max(0, self.visibleFrame.maxX - hostWindowFrame.maxX)
         let leftAvailable = max(0, hostWindowFrame.minX - self.visibleFrame.minX)
 
-        let attachmentSide: PanelAttachmentSide = if rightAvailable >= panelWidth {
+        let attachmentSide: PanelAttachmentSide = if let preferredSide {
+            preferredSide
+        } else if rightAvailable >= panelWidth {
             .right
         } else if leftAvailable >= panelWidth {
             .left
@@ -111,6 +174,7 @@ struct PanelAnchorContext {
         }
 
         let sideAvailable = attachmentSide == .right ? rightAvailable : leftAvailable
+        let usableSideAvailable = max(0, sideAvailable - screenPadding + edgeOverlap)
         let resolvedPanelWidth = max(1, min(panelWidth, sideAvailable))
         let panelSize = CGSize(width: resolvedPanelWidth, height: panelHeight)
 
@@ -132,6 +196,7 @@ struct PanelAnchorContext {
         return PanelPlacement(
             frame: CGRect(origin: CGPoint(x: clampedX, y: clampedY), size: panelSize),
             lockedOriginX: nil,
-            attachmentSide: attachmentSide)
+            attachmentSide: attachmentSide,
+            sideAvailableWidth: usableSideAvailable)
     }
 }

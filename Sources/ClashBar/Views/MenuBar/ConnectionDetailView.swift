@@ -6,10 +6,14 @@ struct ConnectionDetailView: TranslatingView {
     @EnvironmentObject var proxyStore: ProxyStore
     @Environment(\.dismiss) private var dismiss
     let snapshot: ConnectionSummary
+    var closedAt: Date?
     @State private var inspectedGroup: String?
     @State private var applicationContext: ApplicationRuleEditorContext?
     @State private var applicationError: String?
-    private var live: ConnectionSummary? { self.connectionsStore.connections.first { $0.id == self.snapshot.id } }
+    private var live: ConnectionSummary? {
+        guard self.closedAt == nil else { return nil }
+        return self.connectionsStore.connections.first { $0.id == self.snapshot.id }
+    }
     private var connection: ConnectionSummary { self.live ?? self.snapshot }
 
     var body: some View {
@@ -48,7 +52,9 @@ struct ConnectionDetailView: TranslatingView {
         let candidates = self.appViewModel.connectionRuleCandidates(connection)
         let chain = Array((connection.chains ?? []).reversed())
         return VStack(alignment: .leading, spacing: 12) {
-            if self.live == nil { SheetNote(text: self.tr("ui.diagnostics.connection_snapshot"), symbol: "clock") }
+            if let closedAt {
+                SheetNote(text: self.tr("ui.connections.closed_at", ValueFormatter.dateTime(closedAt)), symbol: "clock")
+            } else if self.live == nil { SheetNote(text: self.tr("ui.diagnostics.connection_snapshot"), symbol: "clock") }
             VStack(alignment: .leading, spacing: 12) {
                 DiagnosticField(title: self.tr("ui.diagnostics.host"), value: metadata?.host ?? "—")
                 DiagnosticField(title: self.tr("ui.diagnostics.sniff_host"), value: metadata?.sniffHost ?? "—")

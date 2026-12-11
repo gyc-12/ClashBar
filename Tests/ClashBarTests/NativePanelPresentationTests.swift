@@ -697,9 +697,13 @@ struct NativePanelPresentationTests {
     @Test func proxyNodePopoverFiltersByNameAndTypeAndFitsSurface() {
         let nodes = (1...16).map { "Node-\($0)" } + ["HK-IEPL-01", "JP-Edge-02"]
         let types = ["HK-IEPL-01": "VLESS", "JP-Edge-02": "Trojan"]
-        #expect(FoldableNodesList<EmptyView>.filteredNodes(nodes: nodes, query: "  ", typeForNode: { types[$0] }) == nodes)
-        #expect(FoldableNodesList<EmptyView>.filteredNodes(nodes: nodes, query: "iepl", typeForNode: { types[$0] }) == ["HK-IEPL-01"])
-        #expect(FoldableNodesList<EmptyView>.filteredNodes(nodes: nodes, query: "trojan", typeForNode: { types[$0] }) == ["JP-Edge-02"])
+        func filtered(_ query: String) -> [String] {
+            ProxyNodeFilter(query: query).evaluate(nodes, folded: [], timedOut: [], typeForNode: { types[$0] },
+                                                  delayForNode: { _ in nil }).sections.visible
+        }
+        #expect(filtered("  ") == nodes)
+        #expect(filtered("iepl") == ["HK-IEPL-01"])
+        #expect(filtered("trojan") == ["JP-Edge-02"])
 
         let surface = AttachedPopoverSurface(width: 320, maxHeight: 260, embedsScrollView: false) {
             ProxyGroupPopoverBody(
@@ -707,12 +711,9 @@ struct NativePanelPresentationTests {
                 folded: [],
                 selectedNode: "HK-IEPL-01",
                 typeForNode: { types[$0] },
-                searchPlaceholder: "Search",
-                clearSearchLabel: "Clear",
-                resetFiltersTitle: "Reset",
-                timeoutsTitle: { "Timeouts (\($0))" },
-                emptyText: "N/A",
-                noMatchText: "No match",
+                timedOut: [],
+                delayForNode: { _ in nil },
+                language: .en,
                 header: { Text("PROXY").frame(height: 28) },
                 row: { node in Text(node).frame(height: 40) })
         }

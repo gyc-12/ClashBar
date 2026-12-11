@@ -116,7 +116,7 @@ struct MenuBarRootView: TranslatingView {
         .sheet(item: self.$appViewModel.connectionDetailContext, onDismiss: {
             self.appViewModel.completeConnectionRuleNavigation()
         }) { connection in
-            ConnectionDetailView(snapshot: connection)
+            ConnectionDetailView(snapshot: connection.connection, closedAt: connection.closedAt)
                 .environmentObject(self.appViewModel)
                 .environmentObject(self.appViewModel.connectionsStore)
                 .environmentObject(self.proxyStore)

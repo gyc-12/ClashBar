@@ -29,7 +29,8 @@ struct NativeRuleTestEnvironment {
     let defaults: UserDefaults
     let model: AppViewModel
     let config: URL
-    init(realCoreBinary: String? = nil, coreOverride: (any MihomoControlling)? = nil) throws {
+    init(realCoreBinary: String? = nil, coreOverride: (any MihomoControlling)? = nil, defaults: UserDefaults? = nil,
+         session: URLSession = URLSession(configuration: .ephemeral)) throws {
         self.home = FileManager.default.temporaryDirectory.appendingPathComponent("native-rule-ui-\(UUID().uuidString)")
         let working = WorkingDirectoryManager(homeDirectory: self.home)
         try working.bootstrapDirectories()
@@ -52,8 +53,7 @@ struct NativeRuleTestEnvironment {
             configImportService: ConfigImportService())
         configService.setConfigDirectory(working.configDirectoryURL)
         configService.selectConfig(self.config)
-        self.defaults = UserDefaults(suiteName: "clashbar.native-rule-tests.\(UUID().uuidString)")!
-        let session = URLSession(configuration: .ephemeral)
+        self.defaults = defaults ?? UserDefaults(suiteName: "clashbar.native-rule-tests.\(UUID().uuidString)")!
         let core: any MihomoControlling
         if let coreOverride {
             core = coreOverride

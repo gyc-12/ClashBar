@@ -20,6 +20,7 @@ extension AppViewModel {
                     self?.resetTrafficPresentation()
                     self?.appendLog(level: "error", message: message)
                     self?.cancelPolling()
+                    self?.clearProxyPresentation()
                     self?.trafficStatisticsCollector.reset()
                     self?.runtimeFindProcessMode = nil
                     if self?.coreActionState == .idle, let self, !message.isEmpty {

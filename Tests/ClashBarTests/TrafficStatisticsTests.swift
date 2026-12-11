@@ -81,7 +81,7 @@ struct TrafficStatisticsTests {
             }
             let payload = try self.frame(connections)
             let uiSnapshot = try JSONDecoder().decode(ConnectionsSnapshot.self, from: payload)
-            #expect(uiSnapshot.totalCount == 155 && uiSnapshot.connections.count == 120)
+            #expect(uiSnapshot.totalCount == 155 && uiSnapshot.connections.last?.id == "reject-1")
             collector.enqueue(payload, targetID: "local", now: self.now)
             collector.enqueue(payload, targetID: "local", now: self.now)
             let report = try await collector.queryReport(targetID: "local", range: .day, filter: .all, now: self.now)

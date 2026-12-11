@@ -96,7 +96,9 @@ struct ProxyGroupDetailView: TranslatingView {
                 VStack(alignment: .leading, spacing: 8) {
                     AppSectionHeader(self.tr("ui.diagnostics.nodes_list"), count: "\(group.all.count)")
                     let folded = appViewModel.foldedNodes(in: group)
-                    FoldableNodesList(nodes: group.all, folded: folded, title: tr("ui.groups.timeouts", folded.count), emptyText: tr("ui.common.na")) { node in
+                    FoldableNodesList(nodes: group.all, folded: folded, timedOut: proxyStore.timedOutNodes, language: language,
+                                      typeForNode: { proxyStore.proxyNodeTypes[$0] },
+                                      delayForNode: { appViewModel.delayValue(group: group.name, node: $0) }) { node in
                         self.nodeRow(node, group: group, interval: settings.interval)
                     }
                 }.appSectionCard(padding: 12)

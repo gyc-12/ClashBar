@@ -286,6 +286,7 @@ extension AppViewModel {
 
     func clearProxyPresentation() {
         self.proxyProviderPresentationGeneration &+= 1
+        self.connectionsStore.resetSession()
         proxyGroups = []
         proxyLatencyHistory = [:]
         proxyStore.timedOutNodes = []
@@ -297,6 +298,7 @@ extension AppViewModel {
         ruleNavigationIDs = []
         pendingConnectionRuleNavigation = false
         proxyNodeTypes = [:]
+        proxyStore.proxyDialerProxies = [:]
         groupLatencyLoading = []
         proxyLatencyTesting = []
         providerProxyCount = 0
@@ -321,8 +323,7 @@ extension AppViewModel {
     }
 
     private func releasePanelCachedData() {
-        connectionsStore.connectionsCount = 0
-        connectionsStore.connections.removeAll(keepingCapacity: false)
+        connectionsStore.releaseActiveSnapshot()
 
         memory = MemorySnapshot(inuse: 0)
 
@@ -430,6 +431,7 @@ extension AppViewModel {
                 timeout: resolvedTimeout,
                 icon: proxy.icon,
                 hidden: proxy.hidden,
+                dialerProxy: proxy.dialerProxy,
                 latencyHistory: proxy.latencyHistory,
                 interval: proxy.interval, lazy: proxy.lazy)
         }
@@ -457,7 +459,14 @@ extension AppViewModel {
 
         var delaySamples: [String: [ProxyLatencySample]] = [:]
         var nodeTypes: [String: String] = [:]
+        var dialers: [String: String] = [:]
+        if !self.isRemoteTarget, let document = self.nativeProxyProviderDocument,
+           document.configURL == self.configService.selectedConfig,
+           self.appliedProviderConfig == nil || self.nativeProvidersMatchRunningConfig {
+            dialers = document.dialerProxies
+        }
         for proxy in response.proxies.values {
+            if let dialer = proxy.dialerProxy { dialers[proxy.name] = dialer }
             if let type = proxy.type.trimmedNonEmpty {
                 nodeTypes[proxy.name] = type
             }
@@ -490,6 +499,7 @@ extension AppViewModel {
         }).subtracting(ambiguous)
         self.proxyLatencyHistory = history
         self.proxyNodeTypes = nodeTypes
+        self.proxyStore.proxyDialerProxies = dialers
     }
 
     func refreshConnections() async {

@@ -100,6 +100,28 @@ enum ConnectionsSortOption: String, CaseIterable, Identifiable {
     }
 }
 
+enum ConnectionListSection { case active, closed }
+
+struct ConnectionListRow: Identifiable, Equatable {
+    let id: String
+    let connection: ConnectionSummary
+    let closedAt: Date?
+
+    init(active: ConnectionSummary) {
+        self.id = active.id
+        self.connection = active
+        self.closedAt = nil
+    }
+
+    init(closed: ClosedConnectionRecord) {
+        self.id = closed.id.uuidString
+        self.connection = closed.summary
+        self.closedAt = closed.closedAt
+    }
+
+    var timestamp: TimeInterval? { self.closedAt?.timeIntervalSince1970 ?? self.connection.startTimestamp }
+}
+
 @MainActor
 final class ConnectionsViewModel: ObservableObject {
     @Published var filterText: String = ""
@@ -107,7 +129,11 @@ final class ConnectionsViewModel: ObservableObject {
     @Published var sortOption: ConnectionsSortOption = .default
     @Published var hoveredConnectionID: String?
     @Published private(set) var isPaused: Bool = false
-    @Published private(set) var visibleConnections: [ConnectionSummary] = []
+    static let activeDisplayLimit = 120
+    @Published var section: ConnectionListSection = .active
+    @Published private(set) var visibleRows: [ConnectionListRow] = []
+    @Published private(set) var filteredActiveIDs: [String] = []
+    var visibleConnections: [ConnectionSummary] { self.visibleRows.map(\.connection) }
     private var pausedConnections: [ConnectionSummary]?
 
     init() {}
@@ -148,32 +174,46 @@ final class ConnectionsViewModel: ObservableObject {
 
     func updateVisibleConnections(
         from connections: [ConnectionSummary],
+        closed: [ClosedConnectionRecord] = [],
         searchText: (ConnectionSummary) -> String)
     {
-        let activeSource = self.isPaused ? (self.pausedConnections ?? []) : connections
-        let source = activeSource.prefix(120)
         let keyword = self.filterText.trimmed
-
-        let filtered: [ConnectionSummary] = if keyword.isEmpty, self.transportFilter == .all {
-            Array(source)
-        } else {
-            source.filter { connection in
-                guard self.transportFilter.matches(connection.metadata?.network) else { return false }
-                guard keyword.isEmpty || searchText(connection).localizedStandardContains(keyword) else {
-                    return false
-                }
-                return true
-            }
+        func matches(_ connection: ConnectionSummary) -> Bool {
+            self.transportFilter.matches(connection.metadata?.network)
+                && (keyword.isEmpty || searchText(connection).localizedStandardContains(keyword))
         }
 
-        let nextConnections = self.sortedConnections(filtered, sortOption: self.sortOption)
-        guard nextConnections != self.visibleConnections else { return }
-        self.visibleConnections = nextConnections
+        var ids: [String] = []
+        let rows: [ConnectionListRow]
+        switch self.section {
+        case .active:
+            let source = self.pausedConnections ?? connections
+            let matched = self.hasActiveFilters ? source.filter(matches) : source
+            if self.hasActiveFilters {
+                if self.isPaused {
+                    let activeIDs = Set(connections.lazy.map(\.id))
+                    ids = matched.compactMap { activeIDs.contains($0.id) ? $0.id : nil }
+                } else {
+                    ids = matched.map(\.id)
+                }
+            }
+            if self.sortOption == .default {
+                rows = matched.prefix(Self.activeDisplayLimit).map(ConnectionListRow.init(active:))
+            } else {
+                let sorted = self.sortedConnections(matched.map(ConnectionListRow.init(active:)), sortOption: self.sortOption)
+                rows = Array(sorted.prefix(Self.activeDisplayLimit))
+            }
+        case .closed:
+            let matched = self.hasActiveFilters ? closed.filter { matches($0.summary) } : closed
+            rows = self.sortedConnections(matched.map(ConnectionListRow.init(closed:)), sortOption: self.sortOption)
+        }
+        if ids != self.filteredActiveIDs { self.filteredActiveIDs = ids }
+        if rows != self.visibleRows { self.visibleRows = rows }
     }
 
     private func sortedConnections(
-        _ source: [ConnectionSummary],
-        sortOption: ConnectionsSortOption) -> [ConnectionSummary]
+        _ source: [ConnectionListRow],
+        sortOption: ConnectionsSortOption) -> [ConnectionListRow]
     {
         switch sortOption {
         case .default:
@@ -192,31 +232,31 @@ final class ConnectionsViewModel: ObservableObject {
     }
 
     private func connectionsSortedByTimestamp(
-        _ source: [ConnectionSummary],
-        descending: Bool) -> [ConnectionSummary]
+        _ source: [ConnectionListRow],
+        descending: Bool) -> [ConnectionListRow]
     {
         let fallback: TimeInterval = descending ? -1 : .greatestFiniteMagnitude
         return source.sorted { lhs, rhs in
-            let left = lhs.startTimestamp ?? fallback
-            let right = rhs.startTimestamp ?? fallback
+            let left = lhs.timestamp ?? fallback
+            let right = rhs.timestamp ?? fallback
             if left != right {
                 return descending ? (left > right) : (left < right)
             }
-            return lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending
+            return lhs.connection.id.localizedStandardCompare(rhs.connection.id) == .orderedAscending
         }
     }
 
     private func connectionsSortedByTraffic(
-        _ source: [ConnectionSummary],
-        _ metric: (ConnectionSummary) -> Int64) -> [ConnectionSummary]
+        _ source: [ConnectionListRow],
+        _ metric: (ConnectionSummary) -> Int64) -> [ConnectionListRow]
     {
         source.sorted { lhs, rhs in
-            let left = metric(lhs)
-            let right = metric(rhs)
+            let left = metric(lhs.connection)
+            let right = metric(rhs.connection)
             if left != right {
                 return left > right
             }
-            return (lhs.startTimestamp ?? -1) > (rhs.startTimestamp ?? -1)
+            return (lhs.timestamp ?? -1) > (rhs.timestamp ?? -1)
         }
     }
 }

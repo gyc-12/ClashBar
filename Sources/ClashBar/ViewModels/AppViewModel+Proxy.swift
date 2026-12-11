@@ -16,13 +16,18 @@ extension AppViewModel {
         defer { modeSwitchInFlight = false }
 
         let previous = currentMode
+        let session = self.connectionsStore.sessionID
         currentMode = target
         persistEditableSettingsSnapshot()
 
         do {
-            try await self.clientOrThrow()
-                .requestNoResponse(.patchConfigs(body: ["mode": .string(target.rawValue)]))
+            let client = try self.clientOrThrow()
+            try await client.requestNoResponse(.patchConfigs(body: ["mode": .string(target.rawValue)]))
+            if self.autoCloseConnectionsOnSwitch, self.connectionsStore.sessionID == session {
+                try? await client.requestNoResponse(.closeAllConnections)
+            }
         } catch {
+            guard self.connectionsStore.sessionID == session else { return }
             currentMode = previous
             persistEditableSettingsSnapshot()
             appendLog(
@@ -132,10 +137,29 @@ extension AppViewModel {
 
     func switchProxy(group: String, target: String) async {
         guard !self.isQuickRuleSaving else { return }
+        let previousNow = self.proxyGroups.first { $0.name == group }?.now
+        let session = self.connectionsStore.sessionID
         await runNoResponseAction(tr("log.action_name.switch_proxy", group, target)) {
-            try await self.clientOrThrow().requestNoResponse(.switchProxy(name: group, target: target))
+            let client = try self.clientOrThrow()
+            try await client.requestNoResponse(.switchProxy(name: group, target: target))
+            guard self.connectionsStore.sessionID == session else { return }
+            if self.autoCloseConnectionsOnSwitch, previousNow != target {
+                await self.closeConnectionsAfterSwitch(group: group, client: client, session: session)
+            }
+            guard self.connectionsStore.sessionID == session else { return }
             await self.refreshProxyGroups()
         }
+    }
+
+    private func closeConnectionsAfterSwitch(group: String, client: MihomoAPIService, session: UUID) async {
+        let active: [ConnectionSummary]
+        if self.connectionsStore.hasLiveSnapshot, !self.connectionsStore.connections.isEmpty {
+            active = self.connectionsStore.connections
+        } else {
+            guard let snapshot: ConnectionsSnapshot = try? await client.request(.getConnections) else { return }
+            active = snapshot.connections
+        }
+        await self.closeConnections(ConnectionScope.group(group).matchingIDs(in: active), client: client, session: session)
     }
 
     func refreshGroupLatency(_ group: ProxyGroup, syncHistory: Bool = true) async {
@@ -242,7 +266,7 @@ extension AppViewModel {
     }
 
     func delayValue(group: String, node: String, fallbackToGroupHistory: Bool = false) -> Int? {
-        self.delaySamples(group: group, node: node, fallbackToGroupHistory: fallbackToGroupHistory).last
+        self.latencySamples(group: group, node: node, fallbackToGroupHistory: fallbackToGroupHistory).last?.delay
     }
 
     func delaySamples(group: String, node: String, fallbackToGroupHistory: Bool = false) -> [Int] {
@@ -271,12 +295,7 @@ extension AppViewModel {
         var seen = Set<String>()
         while seen.insert(current).inserted {
             chain.append(current)
-            guard let nested = self.proxyGroups.first(where: { $0.name == current }),
-                  !nested.all.isEmpty,
-                  let next = nested.now?.trimmedNonEmpty
-            else {
-                break
-            }
+            guard let next = self.proxyStore.groupSelections[current] else { break }
             current = next
         }
         return chain
@@ -521,14 +540,23 @@ extension AppViewModel {
 
     func closeConnections(ids: [String]) async {
         guard !ids.isEmpty else { return }
+        let session = self.connectionsStore.sessionID
         await self.runConnectionMutation(
             actionName: tr("log.action_name.close_all_connections"),
             operation: {
                 let client = try self.clientOrThrow()
-                for id in ids {
-                    try? await client.requestNoResponse(.closeConnection(id: id))
-                }
+                await self.closeConnections(ids, client: client, session: session)
             })
+    }
+
+    private func closeConnections(_ ids: [String], client: MihomoAPIService, session: UUID) async {
+        await withTaskGroup(of: Void.self) { requests in
+            for (index, id) in ids.enumerated() {
+                if index >= 6 { await requests.next() }
+                guard !Task.isCancelled, self.connectionsStore.sessionID == session else { break }
+                requests.addTask { try? await client.requestNoResponse(.closeConnection(id: id)) }
+            }
+        }
     }
 
     func copyAllLogs() {

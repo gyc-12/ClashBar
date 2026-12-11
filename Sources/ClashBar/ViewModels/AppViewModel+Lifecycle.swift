@@ -146,6 +146,8 @@ extension AppViewModel {
             let baseline = try? Data(contentsOf: url)
             self.isConfiguringConnectionTarget = true
             self.cancelStream(.connections)
+            self.connectionsStore.resetSession()
+            self.proxyStore.proxyDialerProxies = [:]
             self.trafficStatisticsCollector.reset()
             self.runtimeFindProcessMode = nil
             _ = try await self.processManager.restart(configPath: configPath, controller: launchController)
@@ -312,13 +314,11 @@ extension AppViewModel {
     }
 
     func restartCoreIfNeededForConfigSwitch(previousPath: String?, nextPath: String?) async {
-        guard let nextPath else { return }
-        guard previousPath != nextPath else { return }
+        guard nextPath != nil, previousPath != nextPath, !self.isRemoteTarget else { return }
         guard processManager.isRunning else { return }
 
         pendingConfigSwitchOverlaySettings = currentEditableSettingsSnapshot()
         preserveLocalSettingsOnNextSync = true
-        clearProxyPresentation()
         appendLog(level: "info", message: tr("log.config.changed_restart"))
         cancelProviderRefresh(reason: "config switch requested")
         await self.restartCore(trigger: .configSwitch)

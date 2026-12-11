@@ -21,8 +21,6 @@ extension AppViewModel {
         self.clearAllLogs()
         self.clearProxyPresentation()
         self.ruleItems = []
-        self.connectionsStore.connections = []
-        self.connectionsStore.connectionsCount = 0
 
         switch target {
         case .local:

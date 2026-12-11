@@ -70,6 +70,8 @@ struct EgressIPInfo: Decodable, Equatable, Sendable {
     let region: String?
     let city: String?
     let org: String?
+    var intelligence: EgressIPIntelligence? = nil
+    private enum CodingKeys: String, CodingKey { case ip, country, region, city, org }
 
     var summary: String {
         let parts = [ip, country?.trimmedNonEmpty, org?.trimmedNonEmpty].compactMap { $0 }
@@ -124,6 +126,8 @@ enum NetworkDiagnosticsProbe {
     static let ipInfoURL = "https://ipinfo.io/json"
     static let ipv4FallbackURL = "https://api.ipify.org?format=json"
     static let ipv6URL = "https://api6.ipify.org?format=json"
+    static let ipPureURL = "https://my.ippure.com/v1/info"
+    static let ipQueryBaseURL = "https://api.ipquery.io/"
     static let claudeURL = "https://claude.ai/"
     static let claudeTraceURL = "https://claude.ai/cdn-cgi/trace"
 
@@ -151,7 +155,8 @@ enum NetworkDiagnosticsProbe {
     }
 
     static func checkEgress(client: any MihomoAPITransporting, host: String?,
-                            fetch: @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage) async -> EgressCheckResult {
+                            fetch: @Sendable (URL, String) async throws -> GeminiPage = GeminiRegionProbe.fetchPage,
+                            onBase: @Sendable (EgressCheckResult) async -> Void = { _ in }) async -> EgressCheckResult {
         let config: ConfigSnapshot
         do { config = try await client.request(.getConfigs) } catch { return .controllerError }
         guard let proxy = GeminiRegionProbe.proxyURL(host: host, config: config) else { return .proxyUnavailable }
@@ -159,7 +164,7 @@ enum NetworkDiagnosticsProbe {
         var ipv4: EgressIPInfo?
         do {
             let page = try await fetch(proxy, ipInfoURL)
-            if page.status == 200, let decoded = decodeEgressInfo(from: page.html) {
+            if page.status == 200, let decoded = decodeEgressInfo(from: page.html), validIPv4(decoded.ip) {
                 ipv4 = decoded
             }
         } catch URLError.userAuthenticationRequired {
@@ -173,7 +178,7 @@ enum NetworkDiagnosticsProbe {
         if ipv4 == nil {
             do {
                 let fallback = try await fetch(proxy, ipv4FallbackURL)
-                if fallback.status == 200, let decoded = decodeEgressInfo(from: fallback.html) {
+                if fallback.status == 200, let decoded = decodeEgressInfo(from: fallback.html), validIPv4(decoded.ip) {
                     ipv4 = decoded
                 }
             } catch URLError.userAuthenticationRequired {
@@ -183,6 +188,9 @@ enum NetworkDiagnosticsProbe {
             } catch {}
         }
 
+        let baseIPv4 = ipv4
+        if let baseIPv4 { await onBase(.resolved(ipv4: baseIPv4, ipv6: nil)) }
+        async let intelligence = enrich(baseIPv4, proxy: proxy, fetch: fetch)
         var ipv6: String?
         if let v6Page = try? await fetch(proxy, ipv6URL),
            v6Page.status == 200,
@@ -192,6 +200,9 @@ enum NetworkDiagnosticsProbe {
         }
 
         guard ipv4 != nil || ipv6 != nil else { return .failed }
+        if ipv6 != nil { await onBase(.resolved(ipv4: baseIPv4, ipv6: ipv6)) }
+        let detail = await intelligence
+        ipv4?.intelligence = detail
         return .resolved(ipv4: ipv4, ipv6: ipv6)
     }
 
@@ -200,6 +211,31 @@ enum NetworkDiagnosticsProbe {
               let info = try? JSONDecoder().decode(EgressIPInfo.self, from: data),
               !info.ip.trimmed.isEmpty else { return nil }
         return info
+    }
+
+    private static func validIPv4(_ ip: String) -> Bool {
+        var address = in_addr()
+        return inet_pton(AF_INET, ip, &address) == 1
+    }
+
+    private static func enrich(_ info: EgressIPInfo?, proxy: URL,
+                               fetch: @Sendable (URL, String) async throws -> GeminiPage) async -> EgressIPIntelligence? {
+        guard let info, !Task.isCancelled else { return nil }
+        if let pure = try? await fetch(proxy, ipPureURL),
+           pure.status == 200,
+           pure.html.utf8.count <= 128 * 1024,
+           let classified = EgressIPIntelligence.classify(Data(pure.html.utf8), for: info) {
+            return classified
+        }
+        guard !Task.isCancelled else { return nil }
+        let queryURL = ipQueryBaseURL + info.ip
+        if let query = try? await fetch(proxy, queryURL),
+           query.status == 200,
+           query.html.utf8.count <= 128 * 1024,
+           let classified = EgressIPIntelligence.classify(Data(query.html.utf8), for: info) {
+            return classified
+        }
+        return EgressIPIntelligence.fallback(org: info.org)
     }
 
     static func normalizeDomain(_ raw: String) -> String? {

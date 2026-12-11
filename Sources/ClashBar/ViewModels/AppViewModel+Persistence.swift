@@ -59,6 +59,11 @@ extension AppViewModel {
     }
 
     func syncConfigDisplayState() {
+        let selected = self.configService.selectedConfig.map(self.canonicalProviderPath)
+        if selected != self.presentedConfigURL {
+            self.presentedConfigURL = selected
+            if !self.isRemoteTarget { self.clearProxyPresentation() }
+        }
         self.refreshNativeRuleDocument()
         configDirectoryPath = configService.configDirectory?.path ?? "-"
         availableConfigFileNames = configService.availableConfigs.map(\.lastPathComponent)
@@ -71,11 +76,8 @@ extension AppViewModel {
     }
 
     func ensureAPIClient() {
-        if let apiClient {
-            apiClient.updateCredentials(controller: controller, secret: controllerSecret)
-        } else {
-            apiClient = MihomoAPIService(controller: controller, secret: controllerSecret)
-        }
+        if let apiClient, apiClient.controller == controller, apiClient.secret == controllerSecret { return }
+        apiClient = MihomoAPIService(controller: controller, secret: controllerSecret)
     }
 
     func persistEditableSettingsSnapshot() {

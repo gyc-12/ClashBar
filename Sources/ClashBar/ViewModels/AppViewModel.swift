@@ -70,6 +70,10 @@ final class AppViewModel: ObservableObject {
     }
 
     let connectionsStore = ConnectionsStore()
+    private static let autoCloseConnectionsKey = "clashbar.proxy.auto_close_connections_on_switch"
+    @Published var autoCloseConnectionsOnSwitch: Bool {
+        didSet { self.defaults.set(self.autoCloseConnectionsOnSwitch, forKey: Self.autoCloseConnectionsKey) }
+    }
 
     @Published var currentMode: CoreMode = .rule
     @Published var logLevel: String = "info"
@@ -81,6 +85,7 @@ final class AppViewModel: ObservableObject {
 
     @Published var mihomoBinaryPath: String = "-"
     @Published var selectedConfigName: String = "-"
+    var presentedConfigURL: URL?
     @Published var configDirectoryPath: String = "-"
     @Published var availableConfigFileNames: [String] = []
     @Published var remoteConfigMenuStates: [String: RemoteConfigMenuState] = [:]
@@ -90,6 +95,7 @@ final class AppViewModel: ObservableObject {
     @Published var nativeProxyProviderDocument: NativeProxyProviderDocument?
     @Published var nativeProxyProviderError: String?
     @Published var nativeProxyProviderNotice: String?
+    @Published var nativeSnifferSnapshot: NativeSnifferSnapshot?
     @Published var nativeDNSSnapshot: NativeDNSSnapshot?
     @Published var isNativeDNSSaving = false
     @Published var proxyProviderEditorContext: ProxyProviderEditorContext?
@@ -269,7 +275,7 @@ final class AppViewModel: ObservableObject {
     @Published var isPanelPresented: Bool = false
     @Published var activeMenuTab: RootTab = .proxy
     @Published var searchFocusRequestID: Int = 0
-    @Published var connectionDetailContext: ConnectionSummary?
+    @Published var connectionDetailContext: ConnectionListRow?
     @Published var proxyGroupDetailName: String?
     @Published var batchUnlockSource: BatchUnlockSource?
 
@@ -605,6 +611,7 @@ final class AppViewModel: ObservableObject {
 
     init(dependencies: AppDependencies, defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        self.autoCloseConnectionsOnSwitch = defaults.object(forKey: Self.autoCloseConnectionsKey) as? Bool ?? true
         self.trafficStatisticsEnabled = defaults.object(forKey: Self.trafficStatisticsEnabledKey) as? Bool ?? true
         self.trafficStatisticsCollector = TrafficStatisticsCollector(databaseURL:
             dependencies.workingDirectoryManager.rootDirectoryURL.appendingPathComponent("traffic-stats.sqlite"))

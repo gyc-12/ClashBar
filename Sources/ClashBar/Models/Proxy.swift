@@ -17,6 +17,7 @@ struct ProxyGroup: Decodable, Equatable {
     let timeout: Int?
     let icon: String?
     let hidden: Bool?
+    let dialerProxy: String?
     let latencyHistory: [ProxyLatencySample]
     var delayHistory: [Int] { self.latencyHistory.map(\.delay) }
     let interval: Int?
@@ -31,6 +32,7 @@ struct ProxyGroup: Decodable, Equatable {
         timeout: Int? = nil,
         icon: String? = nil,
         hidden: Bool? = nil,
+        dialerProxy: String? = nil,
         delayHistory: [Int] = [],
         latencyHistory: [ProxyLatencySample]? = nil,
         interval: Int? = nil,
@@ -44,6 +46,7 @@ struct ProxyGroup: Decodable, Equatable {
         self.timeout = timeout.positiveOrNil
         self.icon = icon.trimmedNonEmpty
         self.hidden = hidden
+        self.dialerProxy = dialerProxy.trimmedNonEmpty
         self.latencyHistory = latencyHistory ?? delayHistory.map { ProxyLatencySample(delay: $0) }
         self.interval = interval
         self.lazy = lazy
@@ -58,6 +61,7 @@ struct ProxyGroup: Decodable, Equatable {
         case timeout
         case icon
         case hidden
+        case dialerProxy = "dialer-proxy"
         case history
         case interval, lazy
     }
@@ -72,6 +76,7 @@ struct ProxyGroup: Decodable, Equatable {
         self.timeout = container.decodeFlexibleInt(forKey: .timeout).positiveOrNil
         self.icon = try container.decodeIfPresent(String.self, forKey: .icon).trimmedNonEmpty
         self.hidden = try container.decodeIfPresent(Bool.self, forKey: .hidden)
+        self.dialerProxy = try container.decodeIfPresent(String.self, forKey: .dialerProxy).trimmedNonEmpty
         self.latencyHistory = container.decodeLatencyHistory(forKey: .history)
         self.interval = container.decodeFlexibleInt(forKey: .interval).positiveOrNil
         self.lazy = container.decodeFlexibleBool(forKey: .lazy)

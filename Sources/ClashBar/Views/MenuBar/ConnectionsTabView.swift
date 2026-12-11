@@ -41,14 +41,12 @@ struct ConnectionsTabView: TranslatingView {
     }
 
     var body: some View {
-        let connections = self.viewModel.visibleConnections
+        let rows = self.viewModel.visibleRows
 
         return LazyVStack(alignment: .leading, spacing: T.space8, pinnedViews: [.sectionHeaders]) {
             Section {
-                if connections.isEmpty {
-                    if self.viewModel.hasActiveFilters,
-                       !(self.viewModel.isPaused ? (self.viewModel.pausedTotalCount ?? 0) == 0 : self.connectionsStore.connections.isEmpty)
-                    {
+                if rows.isEmpty {
+                    if self.viewModel.hasActiveFilters, self.sourceCount > 0 {
                         self.emptyFilterCard(
                             self.tr("ui.empty.connections.no_match"),
                             resetTitle: self.tr("ui.action.reset_filters"))
@@ -57,12 +55,12 @@ struct ConnectionsTabView: TranslatingView {
                             self.storedTransportFilterRawValue = ConnectionsTransportFilter.all.rawValue
                         }
                     } else {
-                        emptyCard(self.tr("ui.empty.connections"))
+                        emptyCard(self.tr(self.viewModel.section == .closed ? "ui.connections.empty_history" : "ui.empty.connections"))
                     }
                 } else {
                     LazyVStack(spacing: 0) {
-                        SeparatedForEach(data: connections, id: \.id, separator: nativeSeparator.opacity(0.4)) { conn in
-                            self.connectionRow(conn)
+                        SeparatedForEach(data: rows, id: \.id, separator: nativeSeparator.opacity(0.4)) { row in
+                            self.connectionRow(row)
                         }
                     }
                     .appSectionCard(padding: T.space4)
@@ -75,7 +73,14 @@ struct ConnectionsTabView: TranslatingView {
             self.restoreStoredPreferences()
             self.refreshData()
         }
-        .onChange(of: self.connectionsStore.connections) { _ in self.refreshData() }
+        .onChange(of: self.connectionsStore.connections) { _ in if self.viewModel.section == .active { self.refreshData() } }
+        .onChange(of: self.connectionsStore.closedConnections) { _ in if self.viewModel.section == .closed { self.refreshData() } }
+        .onChange(of: self.viewModel.section) { _ in self.refreshData() }
+        .onChange(of: self.connectionsStore.sessionID) { _ in
+            self.confirmCloseAll = false
+            if self.viewModel.isPaused { self.viewModel.togglePause(currentConnections: []) }
+            self.refreshData()
+        }
         .onChange(of: self.viewModel.filterText) { _ in self.refreshData() }
         .onChange(of: self.viewModel.transportFilter) { _ in self.refreshData() }
         .onChange(of: self.viewModel.sortOption) { _ in self.refreshData() }
@@ -102,6 +107,7 @@ struct ConnectionsTabView: TranslatingView {
     private func refreshData() {
         self.viewModel.updateVisibleConnections(
             from: self.connectionsStore.connections,
+            closed: self.connectionsStore.closedConnections,
             searchText: { connection in self.connectionSearchText(for: connection) })
     }
 
@@ -130,10 +136,21 @@ struct ConnectionsTabView: TranslatingView {
         self.storedSortOptionRawValue = sortOption.rawValue
     }
 
+    private var sourceCount: Int {
+        self.viewModel.section == .closed ? self.connectionsStore.closedConnections.count
+            : self.viewModel.pausedTotalCount ?? self.connectionsStore.connectionsCount
+    }
+
     var connectionsControlCard: some View {
-        let totalSource = self.viewModel.pausedTotalCount ?? self.connectionsStore.connections.count
-        let displayedTotal = min(totalSource, 120)
-        return self.tabControlCard {
+        self.tabControlCard {
+            HStack(spacing: T.space6) {
+                Picker(self.tr("ui.tab.connections"), selection: self.$viewModel.section) {
+                    Text(self.tr("ui.connections.active_count", self.connectionsStore.connectionsCount)).tag(ConnectionListSection.active)
+                    Text(self.tr("ui.connections.closed_count", self.connectionsStore.closedConnections.count)).tag(ConnectionListSection.closed)
+                }
+                .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+                self.connectionScopeAction
+            }
             HStack(spacing: T.space6) {
                 self.connectionsFilterMenu
                 self.connectionsSortMenu
@@ -141,11 +158,11 @@ struct ConnectionsTabView: TranslatingView {
                 Spacer(minLength: 0)
 
                 self.fractionSummaryBadge(
-                    current: self.viewModel.visibleConnections.count,
-                    total: displayedTotal)
-                    .help(totalSource > 120
-                        ? self.tr("ui.connections.limit_hint", totalSource)
-                        : self.tr("ui.traffic.connections", totalSource))
+                    current: self.viewModel.visibleRows.count,
+                    total: self.sourceCount)
+                    .help(self.viewModel.section == .active && self.sourceCount > ConnectionsViewModel.activeDisplayLimit
+                        ? self.tr("ui.connections.limit_hint", self.sourceCount)
+                        : self.tr("ui.traffic.connections", self.sourceCount))
 
                 self.compactIconButton(symbol: "chart.bar.xaxis", label: self.tr("ui.traffic_stats.title"),
                                        tint: self.nativeInfo, size: T.compactRowHeight, fontSize: T.FontSize.caption)
@@ -153,28 +170,22 @@ struct ConnectionsTabView: TranslatingView {
                     self.appViewModel.showsTrafficStatistics = true
                 }
 
-                self.compactIconButton(
-                    symbol: self.viewModel.isPaused ? "play.fill" : "pause.fill",
-                    label: self.tr(self.viewModel.isPaused ? "ui.action.resume_refresh" : "ui.action.pause_refresh"),
-                    tint: (self.viewModel.isPaused ? self.nativeWarning : self.nativeInfo).opacity(T.Opacity.solid),
-                    baseTint: self.viewModel.isPaused ? self.nativeWarning.opacity(T.Opacity.solid) : self.nativeSecondaryLabel,
-                    size: T.compactRowHeight,
-                    fontSize: T.FontSize.caption)
-                {
-                    self.viewModel.togglePause(currentConnections: self.connectionsStore.connections)
+                if self.viewModel.section == .active {
+                    self.compactIconButton(
+                        symbol: self.viewModel.isPaused ? "play.fill" : "pause.fill",
+                        label: self.tr(self.viewModel.isPaused ? "ui.action.resume_refresh" : "ui.action.pause_refresh"),
+                        tint: (self.viewModel.isPaused ? self.nativeWarning : self.nativeInfo).opacity(T.Opacity.solid),
+                        baseTint: self.viewModel.isPaused ? self.nativeWarning.opacity(T.Opacity.solid) : self.nativeSecondaryLabel,
+                        size: T.compactRowHeight,
+                        fontSize: T.FontSize.caption)
+                    {
+                        self.viewModel.togglePause(currentConnections: self.connectionsStore.connections)
+                    }
                 }
-
-                self.compactIconMenu(
-                    symbol: "ellipsis.circle",
-                    label: self.tr("ui.connections.actions"),
-                    tint: self.nativeInfo.opacity(T.Opacity.solid),
-                    size: T.compactRowHeight,
-                    fontSize: T.FontSize.callout,
-                    items: self.connectionsMenuItems)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if self.viewModel.isPaused {
+            if self.viewModel.section == .active, self.viewModel.isPaused {
                 self.pausedBanner {
                     self.viewModel.togglePause(currentConnections: self.connectionsStore.connections)
                 }
@@ -206,26 +217,31 @@ struct ConnectionsTabView: TranslatingView {
         .background(self.nativeWarning.opacity(0.09), in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
     }
 
-    private var connectionsMenuItems: [CompactMenuItem] {
-        let hasFilter = self.viewModel.hasActiveFilters
-        let filteredIDs = self.viewModel.visibleConnections.map(\.id)
-        var items: [CompactMenuItem] = []
-
-        if hasFilter, !filteredIDs.isEmpty {
-            items.append(.action(self.tr("ui.connections.close_filtered", filteredIDs.count)) {
-                self.viewModel.removePausedConnections(ids: Set(filteredIDs))
-                self.refreshData()
-                Task { await self.appViewModel.closeConnections(ids: filteredIDs) }
-            })
+    private var connectionScopeAction: some View {
+        Group {
+            if self.viewModel.section == .closed {
+                Button(self.tr("ui.connections.clear_history")) { self.connectionsStore.clearHistory() }
+                    .disabled(self.connectionsStore.closedConnections.isEmpty)
+            } else if self.viewModel.hasActiveFilters {
+                let ids = self.viewModel.filteredActiveIDs
+                Button(self.tr("ui.connections.close_filtered", ids.count)) { self.closeBatch(ids) }
+                    .disabled(ids.isEmpty)
+            } else {
+                Button(self.tr("ui.connections.close_all_menu")) { self.confirmCloseAll = true }
+                    .disabled(self.connectionsStore.connections.isEmpty)
+            }
         }
-        items.append(.action(
-            self.tr("ui.connections.close_all_menu"),
-            role: .destructive,
-            isDisabled: self.connectionsStore.connections.isEmpty)
-        {
-            self.confirmCloseAll = true
-        })
-        return items
+        .appBorderedButtonStyle().controlSize(.small).fixedSize()
+    }
+
+    private func closeBatch(_ ids: [String]) {
+        let session = self.connectionsStore.sessionID
+        self.viewModel.removePausedConnections(ids: Set(ids))
+        self.refreshData()
+        Task {
+            guard session == self.connectionsStore.sessionID else { return }
+            await self.appViewModel.closeConnections(ids: ids)
+        }
     }
 
     var connectionsFilterMenu: some View {
@@ -250,14 +266,15 @@ struct ConnectionsTabView: TranslatingView {
             onSelect: { self.selectSortOption($0) }))
     }
 
-    func connectionRow(_ conn: ConnectionSummary) -> some View {
+    func connectionRow(_ row: ConnectionListRow) -> some View {
+        let conn = row.connection
         let visual = self.connectionVisual(for: conn)
-        let hovered = self.viewModel.hoveredConnectionID == conn.id
+        let hovered = self.viewModel.hoveredConnectionID == row.id
         let hostText = conn.metadata?.host.trimmedNonEmpty
             ?? conn.metadata?.destinationIP.trimmedNonEmpty
             ?? self.tr("ui.common.na")
         let networkType = conn.metadata?.network.trimmedNonEmpty?.uppercased() ?? "--"
-        let timeText = self.connectionTimeOnly(conn.start)
+        let timeText = row.closedAt?.formatted(date: .omitted, time: .standard) ?? self.connectionTimeOnly(conn.start)
         let upText = ValueFormatter.bytesCompactNoSpace(conn.upload ?? 0)
         let downText = ValueFormatter.bytesCompactNoSpace(conn.download ?? 0)
         let parsedRule = self.parseConnectionRule(conn.rule)
@@ -278,6 +295,7 @@ struct ConnectionsTabView: TranslatingView {
             VStack(alignment: .leading, spacing: T.space2) {
                 self.connectionRowTopLine(host: hostText, ruleType: ruleTypeText, rulePayload: rulePayloadText)
                 self.connectionRowMetrics(time: timeText, network: networkType, up: upText, down: downText)
+                    .help(row.closedAt.map { self.tr("ui.connections.closed_at", ValueFormatter.dateTime($0)) } ?? timeText)
                 self.connectionsChainsLine(parts: self.connectionChainsParts(conn.chains))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -286,14 +304,22 @@ struct ConnectionsTabView: TranslatingView {
         .padding(.vertical, T.space8)
         .background(nativeHoverRowBackground(hovered))
         .overlay(alignment: .trailing) {
-            self.connectionRowCloseButton(id: conn.id, hovered: hovered)
-                .padding(.trailing, T.space4)
+            if row.closedAt == nil {
+                self.connectionRowCloseButton(id: conn.id, hovered: hovered)
+                    .padding(.trailing, T.space4)
+            }
         }
         .contentShape(Rectangle())
-        .onTapGesture { self.appViewModel.connectionDetailContext = conn }
+        .onTapGesture { self.appViewModel.connectionDetailContext = row }
         .onHover { self.viewModel.hoveredConnectionID = self.nextHovered(
-            current: self.viewModel.hoveredConnectionID, target: conn.id, isHovering: $0) }
-        .nativeContextMenu { self.connectionRowContextMenu(conn) }
+            current: self.viewModel.hoveredConnectionID, target: row.id, isHovering: $0) }
+        .nativeContextMenu {
+            Self.makeRowMenu(for: row, appViewModel: self.appViewModel, closeOne: { id in
+                self.viewModel.removePausedConnections(ids: [id])
+                self.refreshData()
+                Task { await self.appViewModel.closeConnection(id: id) }
+            }, closeBatch: self.closeBatch)
+        }
     }
 
     private func connectionRowTopLine(host: String, ruleType: String, rulePayload: String) -> some View {
@@ -369,10 +395,11 @@ struct ConnectionsTabView: TranslatingView {
             in: RoundedRectangle(cornerRadius: T.cornerRadius, style: .continuous))
     }
 
-    private func connectionRowContextMenu(_ conn: ConnectionSummary) -> [CompactMenuItem] {
-        let model = self.appViewModel
+    static func makeRowMenu(for row: ConnectionListRow, appViewModel model: AppViewModel,
+                            closeOne: @escaping (String) -> Void, closeBatch: @escaping ([String]) -> Void) -> [CompactMenuItem] {
+        let conn = row.connection
         var items: [CompactMenuItem] = [
-            .action(model.tr("ui.diagnostics.connection_details")) { model.connectionDetailContext = conn },
+            .action(model.tr("ui.diagnostics.connection_details")) { model.connectionDetailContext = row },
         ]
         if let process = ApplicationRoutingCandidate.from(connection: conn) {
             items.append(.action(
@@ -386,11 +413,24 @@ struct ConnectionsTabView: TranslatingView {
         items.append(.separator)
         items += QuickRuleContextMenu.menuItems(targets: QuickRuleTarget.from(connection: conn), appViewModel: model)
         items.append(.separator)
-        items.append(.action(model.tr("ui.action.close_connection"), role: .destructive, symbol: "xmark.circle") {
-            self.viewModel.removePausedConnections(ids: [conn.id])
-            self.refreshData()
-            Task { await model.closeConnection(id: conn.id) }
-        })
+        if row.closedAt == nil {
+            let session = model.connectionsStore.sessionID
+            items.append(.action(model.tr("ui.action.close_connection"), role: .destructive, symbol: "xmark.circle") {
+                guard session == model.connectionsStore.sessionID else { return }
+                closeOne(conn.id)
+            })
+            func appendBatch(_ scope: ConnectionScope, key: String) {
+                let ids = scope.matchingIDs(in: model.connectionsStore.connections)
+                if !ids.isEmpty {
+                    items.append(.action(model.tr(key), role: .destructive) {
+                        guard session == model.connectionsStore.sessionID else { return }
+                        closeBatch(ids)
+                    })
+                }
+            }
+            if let name = conn.metadata?.process.trimmedNonEmpty { appendBatch(.process(name), key: "ui.connections.close_process") }
+            if let host = conn.metadata?.host.trimmedNonEmpty { appendBatch(.host(host), key: "ui.connections.close_host") }
+        }
         if let host = model.resolvedConnectionHost(for: conn) {
             items.append(.action(model.tr("ui.action.copy_host"), symbol: "doc.on.doc") {
                 model.copyConnectionHost(host)

@@ -12,6 +12,9 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
     let allowsKeyFocus: Bool
     let embedsScrollView: Bool
     let onWillPresent: (() -> Void)?
+    let onVisibilityChanged: ((Bool) -> Void)?
+    let onPlacementChanged: ((AttachedPopoverPlacementInfo) -> Void)?
+    let onCancel: (() -> Bool)?
     let label: (_ isHovered: Bool) -> Label
     let content: (_ dismiss: @escaping () -> Void) -> Content
 
@@ -29,6 +32,9 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
         allowsKeyFocus: Bool = false,
         embedsScrollView: Bool = true,
         onWillPresent: (() -> Void)? = nil,
+        onVisibilityChanged: ((Bool) -> Void)? = nil,
+        onPlacementChanged: ((AttachedPopoverPlacementInfo) -> Void)? = nil,
+        onCancel: (() -> Bool)? = nil,
         @ViewBuilder label: @escaping (_ isHovered: Bool) -> Label,
         @ViewBuilder content: @escaping (_ dismiss: @escaping () -> Void) -> Content)
     {
@@ -39,6 +45,9 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
         self.allowsKeyFocus = allowsKeyFocus
         self.embedsScrollView = embedsScrollView
         self.onWillPresent = onWillPresent
+        self.onVisibilityChanged = onVisibilityChanged
+        self.onPlacementChanged = onPlacementChanged
+        self.onCancel = onCancel
         self.label = label
         self.content = content
     }
@@ -88,7 +97,10 @@ struct AttachedPopoverMenu<Label: View, Content: View>: View {
                 allowsKeyFocus: self.allowsKeyFocus,
                 onVisibilityChanged: { visible in
                     self.shouldBuildPopoverContent = visible
+                    self.onVisibilityChanged?(visible)
                 },
+                onPlacementChanged: self.onPlacementChanged,
+                onCancel: self.onCancel,
                 content: self.popoverContent))
     }
 
@@ -332,6 +344,8 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
     let opensOnHover: Bool
     let allowsKeyFocus: Bool
     let onVisibilityChanged: ((Bool) -> Void)?
+    let onPlacementChanged: ((AttachedPopoverPlacementInfo) -> Void)?
+    let onCancel: (() -> Bool)?
     let content: Content
 
     func makeCoordinator() -> Coordinator {
@@ -342,6 +356,8 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             opensOnHover: self.opensOnHover,
             allowsKeyFocus: self.allowsKeyFocus,
             onVisibilityChanged: self.onVisibilityChanged,
+            onPlacementChanged: self.onPlacementChanged,
+            onCancel: self.onCancel,
             content: self.content)
     }
 
@@ -358,6 +374,8 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
         context.coordinator.opensOnHover = self.opensOnHover
         context.coordinator.panel.allowsKeyFocus = self.allowsKeyFocus
         context.coordinator.onVisibilityChanged = self.onVisibilityChanged
+        context.coordinator.onPlacementChanged = self.onPlacementChanged
+        context.coordinator.onCancel = self.onCancel
         context.coordinator.hostingController.rootView = self.content
         context.coordinator.sync(anchorView: nsView)
     }
@@ -375,6 +393,8 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
         var maxHeight: CGFloat?
         var opensOnHover: Bool
         var onVisibilityChanged: ((Bool) -> Void)?
+        var onPlacementChanged: ((AttachedPopoverPlacementInfo) -> Void)?
+        var onCancel: (() -> Bool)?
 
         let panel: SideAttachedMenuPanel
         let hostingController: NSHostingController<Content>
@@ -390,6 +410,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
         private let edgeOverlap: CGFloat = 1
         private let closeDebounce: TimeInterval = 0.10
         private var reportedVisible = false
+        private var reportedPlacement: AttachedPopoverPlacementInfo?
 
         init(
             anchorHovered: Binding<Bool>,
@@ -398,6 +419,8 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             opensOnHover: Bool,
             allowsKeyFocus: Bool,
             onVisibilityChanged: ((Bool) -> Void)?,
+            onPlacementChanged: ((AttachedPopoverPlacementInfo) -> Void)?,
+            onCancel: (() -> Bool)?,
             content: Content)
         {
             self.anchorHovered = anchorHovered
@@ -405,6 +428,8 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             self.suppressAutoOpen = suppressAutoOpen
             self.opensOnHover = opensOnHover
             self.onVisibilityChanged = onVisibilityChanged
+            self.onPlacementChanged = onPlacementChanged
+            self.onCancel = onCancel
             // 注意：这里的 Content 是一个新的 SwiftUI 根视图，不会继承调用方的环境
             // （@EnvironmentObject / 自定义 EnvironmentValues 均不可见）。popover 内容里
             // 如果用到这些，需要在使用处自行 .environmentObject(_:)/.environment(_:_:) 注入。
@@ -429,7 +454,11 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             self.panel.contentViewController = self.hostingController
             self.panel.acceptsMouseMovedEvents = true
             self.panel.onCancelOperation = { [weak self] in
-                self?.deactivateAndClose()
+                guard let self else { return }
+                if self.onCancel?() == true {
+                    return
+                }
+                self.deactivateAndClose()
             }
 
             self.installTrackingAreaIfNeeded()
@@ -465,12 +494,14 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
 
             let fitting = self.hostingController.view.fittingSize
             guard let anchorContext = PanelAnchorContext.resolve(for: anchorView) else { return }
+            let lockedSide: PanelAttachmentSide? = self.panel.isVisible ? self.attachmentSide : nil
             guard let placement = anchorContext.sideAttachedPlacement(
                 contentSize: fitting,
                 preferredWidth: self.width,
                 maximumHeight: self.maxHeight,
                 screenPadding: 6,
-                edgeOverlap: self.edgeOverlap)
+                edgeOverlap: self.edgeOverlap,
+                preferredSide: lockedSide)
             else {
                 return
             }
@@ -478,6 +509,10 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             if let attachmentSide = placement.attachmentSide {
                 self.attachmentSide = attachmentSide
             }
+            self.reportPlacement(AttachedPopoverPlacementInfo(
+                attachmentSide: self.attachmentSide,
+                sideAvailableWidth: placement.sideAvailableWidth ?? placement.frame.width,
+                resolvedWidth: placement.frame.width))
 
             self.panel.setFrame(placement.frame, display: true)
             self.ensureExclusiveVisibility()
@@ -526,6 +561,7 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
                 self.hostWindow?.makeKey()
             }
             self.panelHovering = false
+            self.reportedPlacement = nil
             self.reportVisibility(false)
             if SideAttachedPopoverRegistry.activeCoordinator === self {
                 SideAttachedPopoverRegistry.activeCoordinator = nil
@@ -538,6 +574,15 @@ private struct SideAttachedPopoverHost<Content: View>: NSViewRepresentable {
             guard let onVisibilityChanged else { return }
             DispatchQueue.main.async {
                 onVisibilityChanged(visible)
+            }
+        }
+
+        private func reportPlacement(_ placement: AttachedPopoverPlacementInfo) {
+            guard self.reportedPlacement != placement else { return }
+            self.reportedPlacement = placement
+            guard let onPlacementChanged else { return }
+            DispatchQueue.main.async {
+                onPlacementChanged(placement)
             }
         }
 

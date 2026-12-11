@@ -1,10 +1,8 @@
 import Foundation
 
 struct ConnectionsSnapshot: Decodable, Equatable {
-    static let retainedConnectionLimit = 120
-
-    let totalCount: Int
     let connections: [ConnectionSummary]
+    var totalCount: Int { self.connections.count }
 
     private enum CodingKeys: String, CodingKey {
         case connections
@@ -12,28 +10,29 @@ struct ConnectionsSnapshot: Decodable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        guard var connectionsContainer = try? container.nestedUnkeyedContainer(forKey: .connections) else {
-            self.connections = []
-            self.totalCount = 0
-            return
-        }
+        self.connections = try container.decodeNil(forKey: .connections)
+            ? [] : container.decode([ConnectionSummary].self, forKey: .connections)
+    }
+}
 
-        var retained: [ConnectionSummary] = []
-        retained.reserveCapacity(min(
-            Self.retainedConnectionLimit,
-            connectionsContainer.count ?? Self.retainedConnectionLimit))
+struct ClosedConnectionRecord: Identifiable, Equatable {
+    let id = UUID()
+    let summary: ConnectionSummary
+    let closedAt: Date
+}
 
-        var totalCount = 0
-        while !connectionsContainer.isAtEnd {
-            let connection = try connectionsContainer.decode(ConnectionSummary.self)
-            if retained.count < Self.retainedConnectionLimit {
-                retained.append(connection)
+enum ConnectionScope {
+    case group(String), process(String), host(String)
+
+    func matchingIDs(in connections: [ConnectionSummary]) -> [String] {
+        connections.compactMap { connection in
+            let matches: Bool = switch self {
+            case let .group(name): connection.chains?.contains(name) == true
+            case let .process(name): connection.metadata?.process.trimmedNonEmpty == name
+            case let .host(host): connection.metadata?.host.trimmedNonEmpty?.caseInsensitiveCompare(host) == .orderedSame
             }
-            totalCount += 1
+            return matches ? connection.id : nil
         }
-
-        self.connections = retained
-        self.totalCount = totalCount
     }
 }
 

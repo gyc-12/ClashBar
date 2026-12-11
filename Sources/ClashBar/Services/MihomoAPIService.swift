@@ -84,6 +84,7 @@ enum Endpoint {
     case updateRuleProvider(name: String)
 
     case connections(interval: Int?)
+    case getConnections
     case closeAllConnections
     case closeConnection(id: String)
     case flushFakeIPCache
@@ -96,7 +97,7 @@ enum Endpoint {
         switch self {
         case .version, .traffic, .memory, .logs, .getConfigs, .groupDelay, .proxies, .proxyDelay, .proxyProviders,
              .proxyProvider, .proxyProviderHealthcheck, .proxyProviderProxyHealthcheck, .rules,
-             .ruleProviders, .connections, .dnsQuery:
+             .ruleProviders, .connections, .getConnections, .dnsQuery:
             .get
         case .putConfigs, .switchProxy, .updateProxyProvider, .updateRuleProvider:
             .put
@@ -133,7 +134,7 @@ enum Endpoint {
             Self.ruleProvidersPath
         case let .updateRuleProvider(name):
             "\(Self.ruleProvidersPath)/\(name.urlPathSegmentEscaped)"
-        case .connections, .closeAllConnections: "/connections"
+        case .connections, .getConnections, .closeAllConnections: "/connections"
         case let .closeConnection(id): "/connections/\(id.urlPathSegmentEscaped)"
         case .flushFakeIPCache: "/cache/fakeip/flush"
         case .flushDNSCache: "/cache/dns/flush"
@@ -249,14 +250,13 @@ enum APIError: Error, LocalizedError {
 }
 
 final class MihomoAPIService: MihomoAPITransporting, @unchecked Sendable {
-    private let lock = NSLock()
     private let controlSession: URLSession
     private let longRunningSession: URLSession
     private let webSocketSession: URLSession
     private let decoder = JSONDecoder()
 
-    private(set) var controller: String
-    private(set) var secret: String?
+    let controller: String
+    let secret: String?
 
     init(
         controller: String,
@@ -297,13 +297,6 @@ final class MihomoAPIService: MihomoAPITransporting, @unchecked Sendable {
         }
     }
 
-    func updateCredentials(controller: String, secret: String?) {
-        self.lock.withLock {
-            self.controller = controller
-            self.secret = secret
-        }
-    }
-
     func request<T: Decodable>(_ endpoint: Endpoint) async throws -> T {
         let data = try await send(endpoint)
         return try self.decoder.decode(T.self, from: data)
@@ -321,7 +314,10 @@ final class MihomoAPIService: MihomoAPITransporting, @unchecked Sendable {
     private func send(_ endpoint: Endpoint) async throws -> Data {
         var lastError: Error?
 
-        let maxAttempts = endpoint.method == .get ? 3 : 1
+        let maxAttempts: Int = switch endpoint {
+        case .getConnections: 1
+        default: endpoint.method == .get ? 3 : 1
+        }
         let session = self.session(for: endpoint)
 
         for attempt in 0..<maxAttempts {
@@ -381,9 +377,6 @@ final class MihomoAPIService: MihomoAPITransporting, @unchecked Sendable {
     }
 
     private func buildRequest(for endpoint: Endpoint) throws -> URLRequest {
-        let (controller, secret) = self.lock.withLock {
-            (self.controller, self.secret)
-        }
         let url = try endpointURL(for: endpoint, controller: controller, webSocket: false)
         var request = self.authorizedRequest(url: url, secret: secret)
         request.httpMethod = endpoint.method.rawValue
@@ -394,9 +387,6 @@ final class MihomoAPIService: MihomoAPITransporting, @unchecked Sendable {
     }
 
     private func buildWebSocketRequest(for endpoint: Endpoint) throws -> URLRequest {
-        let (controller, secret) = self.lock.withLock {
-            (self.controller, self.secret)
-        }
         let url = try endpointURL(for: endpoint, controller: controller, webSocket: true)
         return self.authorizedRequest(url: url, secret: secret)
     }
@@ -406,7 +396,7 @@ final class MihomoAPIService: MihomoAPITransporting, @unchecked Sendable {
         else {
             throw APIError.invalidURL
         }
-        components.path = endpoint.path
+        components.percentEncodedPath = endpoint.path
         if !endpoint.queryItems.isEmpty {
             components.queryItems = endpoint.queryItems
         }

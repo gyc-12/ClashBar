@@ -5,7 +5,15 @@ import Foundation
 final class ProxyStore: ObservableObject {
     var proxyGroups: [ProxyGroup] = [] {
         willSet { self.publishChangeIfNeeded(current: self.proxyGroups, next: newValue) }
+        didSet {
+            guard self.proxyGroups != oldValue else { return }
+            self.groupSelections = Dictionary(self.proxyGroups.compactMap { group in
+                guard !group.all.isEmpty, let next = group.now.trimmedNonEmpty else { return nil }
+                return (group.name, next)
+            }, uniquingKeysWith: { first, _ in first })
+        }
     }
+    private(set) var groupSelections: [String: String] = [:]
 
     var groupLatencyLoading: Set<String> = [] {
         willSet { self.publishChangeIfNeeded(current: self.groupLatencyLoading, next: newValue) }
@@ -27,6 +35,10 @@ final class ProxyStore: ObservableObject {
 
     var proxyNodeTypes: [String: String] = [:] {
         willSet { self.publishChangeIfNeeded(current: self.proxyNodeTypes, next: newValue) }
+    }
+
+    var proxyDialerProxies: [String: String] = [:] {
+        willSet { self.publishChangeIfNeeded(current: self.proxyDialerProxies, next: newValue) }
     }
 
     var isProxySyncing = false {
