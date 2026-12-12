@@ -23,11 +23,11 @@ struct BatchAIUnlockView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @EnvironmentObject var proxyStore: ProxyStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isEnabled) private var isEnabled
 
-    let initialSource: BatchUnlockSource
-
-    @State private var selectedSource: BatchUnlockSource
-    @State private var target: BatchAIUnlockTarget = .geminiAndGoogle
+    @State private var selectedSource: BatchUnlockSource?
+    @Binding var target: BatchAIUnlockTarget
+    @Binding var isRunning: Bool
     @State private var skipTimedOut: Bool = true
     @State private var filter: BatchUnlockFilter = .all
     @State private var searchQuery: String = ""
@@ -36,16 +36,16 @@ struct BatchAIUnlockView: TranslatingView {
     @State private var skippedTimedOutCount: Int = 0
     @State private var isStartingCore: Bool = false
     @State private var activeWorkerCount: Int = 0
-    @State private var isRunning: Bool = false
     @State private var hasRunOnce: Bool = false
     @State private var errorMessage: String?
     @State private var switchingNode: String?
     @State private var probeTask: Task<Void, Never>?
     @State private var probeRunID = BatchProbeRunID()
 
-    init(initialSource: BatchUnlockSource) {
-        self.initialSource = initialSource
+    init(initialSource: BatchUnlockSource?, target: Binding<BatchAIUnlockTarget>, isRunning: Binding<Bool>) {
         self._selectedSource = State(initialValue: initialSource)
+        self._target = target
+        self._isRunning = isRunning
     }
 
     private var groups: [ProxyGroup] {
@@ -56,7 +56,7 @@ struct BatchAIUnlockView: TranslatingView {
         var names = self.proxyStore.sortedProxyProviderNames.filter { name in
             !(self.proxyStore.proxyProvidersDetail[name]?.proxies ?? []).isEmpty
         }
-        if let selectedProvider = self.selectedSource.providerName, !names.contains(selectedProvider) {
+        if let selectedProvider = self.selectedSource?.providerName, !names.contains(selectedProvider) {
             names.insert(selectedProvider, at: 0)
         }
         return names
@@ -72,6 +72,8 @@ struct BatchAIUnlockView: TranslatingView {
             if self.proxyStore.proxyProvidersDetail[name] != nil || self.availableProviders.contains(name) {
                 return .provider(name)
             }
+        case nil:
+            break
         }
         if let firstGroup = self.groups.first {
             return .group(firstGroup.name)
@@ -168,13 +170,7 @@ struct BatchAIUnlockView: TranslatingView {
     }
 
     var body: some View {
-        ModalSheetContainer(
-            title: self.tr("ui.batch_unlock.title"),
-            subtitle: self.resolvedSource?.name,
-            symbol: "sparkles",
-            width: 520,
-            height: T.Sheet.tallHeight)
-        {
+        ModalSheetPage {
             VStack(alignment: .leading, spacing: T.space12) {
                 self.controlsCard
                 if let errorMessage {
@@ -233,14 +229,15 @@ struct BatchAIUnlockView: TranslatingView {
                     self.stopProbe()
                     self.dismiss()
                 }
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(self.isEnabled ? .cancelAction : nil)
                 .appBorderedButtonStyle()
             }
         }
         .onAppear {
+            self.selectedSource = self.resolvedSource
             self.syncPendingItemsFromSelection()
         }
-        .onChange(of: self.selectedSource) { _ in
+        .onChange(of: self.resolvedSource) { _ in
             self.stopProbe()
             self.hasRunOnce = false
             self.errorMessage = nil
@@ -281,7 +278,7 @@ struct BatchAIUnlockView: TranslatingView {
                     .font(.app(size: T.FontSize.caption, weight: .medium))
                     .foregroundStyle(.secondary)
                 if let source = self.resolvedSource {
-                    Picker("", selection: Binding(
+                    Picker("", selection: Binding<BatchUnlockSource>(
                         get: { source },
                         set: { self.selectedSource = $0 }))
                     {

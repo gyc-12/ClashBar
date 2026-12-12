@@ -4,6 +4,8 @@ struct SiteReachabilityView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @EnvironmentObject var proxyStore: ProxyStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.isEnabled) private var isEnabled
+    @Binding var session: NetworkCheckSession
     @State private var selected = ""
     @State private var runRequest: UUID?
     @State private var isChecking = false
@@ -12,14 +14,9 @@ struct SiteReachabilityView: TranslatingView {
     private var group: ProxyGroup? { groups.first { $0.name == selected } ?? groups.first }
 
     var body: some View {
-        ModalSheetContainer(
-            title: tr("ui.sites.title"),
-            subtitle: nil,
-            symbol: "globe",
-            width: MenuBarLayoutTokens.Sheet.wideWidth,
-            height: MenuBarLayoutTokens.Sheet.tallHeight)
-        {
+        ModalSheetPage {
             SiteCheckRows(
+                session: $session,
                 group: group?.name,
                 proxyHost: appViewModel.controllerHost(from: appViewModel.controller),
                 client: try? appViewModel.clientOrThrow(),
@@ -45,7 +42,7 @@ struct SiteReachabilityView: TranslatingView {
                 if isChecking { ProgressView().controlSize(.small) }
                 Spacer()
                 Button(tr("ui.action.close")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(isEnabled ? .cancelAction : nil)
                     .appBorderedButtonStyle()
             }
         }
@@ -54,6 +51,7 @@ struct SiteReachabilityView: TranslatingView {
 
 private struct SiteCheckRows<RoutePicker: View>: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
+    @Binding var session: NetworkCheckSession
     let group: String?
     let proxyHost: String?
     let client: (any MihomoAPITransporting)?
@@ -326,6 +324,21 @@ private struct SiteCheckRows<RoutePicker: View>: TranslatingView {
             Spacer()
             if let outcome = results[site] {
                 self.resultBadge(outcome)
+                if let target = site.batchTarget(for: outcome) {
+                    let available = session.canSelect(target)
+                    Button {
+                        session.findNodes(for: target)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(tr("ui.network_checks.find_nodes"))
+                            Image(systemName: "arrow.right")
+                        }
+                    }
+                    .buttonStyle(.link)
+                    .controlSize(.small)
+                    .disabled(!available)
+                    .help(tr(available ? "ui.network_checks.find_nodes" : "ui.network_checks.busy"))
+                }
             } else if runRequest != nil && isChecking {
                 ProgressView().controlSize(.small)
             } else {

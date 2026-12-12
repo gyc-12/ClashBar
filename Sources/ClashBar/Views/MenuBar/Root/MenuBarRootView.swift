@@ -101,8 +101,10 @@ struct MenuBarRootView: TranslatingView {
                 .environmentObject(self.appViewModel)
                 .environmentObject(self.proxyStore)
         }
-        .sheet(isPresented: self.$appViewModel.showsSiteChecks) {
-            SiteReachabilityView().environmentObject(self.appViewModel).environmentObject(self.proxyStore)
+        .sheet(item: self.$appViewModel.networkCheckContext) { context in
+            NetworkCheckSheet(context: context)
+                .environmentObject(self.appViewModel)
+                .environmentObject(self.proxyStore)
         }
         .sheet(isPresented: self.$appViewModel.showsTrafficStatistics) {
             TrafficStatisticsView().environmentObject(self.appViewModel)
@@ -127,15 +129,6 @@ struct MenuBarRootView: TranslatingView {
                 if let name = self.appViewModel.proxyGroupDetailName {
                     ProxyGroupDetailView(name: name)
                         .environmentObject(self.appViewModel).environmentObject(self.proxyStore)
-                }
-            }
-        .sheet(isPresented: Binding(
-            get: { self.appViewModel.batchUnlockSource != nil },
-            set: { if !$0 { self.appViewModel.batchUnlockSource = nil } })) {
-                if let source = self.appViewModel.batchUnlockSource {
-                    BatchAIUnlockView(initialSource: source)
-                        .environmentObject(self.appViewModel)
-                        .environmentObject(self.proxyStore)
                 }
             }
     }

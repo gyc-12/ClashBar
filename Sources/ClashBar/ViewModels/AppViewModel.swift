@@ -108,7 +108,7 @@ final class AppViewModel: ObservableObject {
     @Published var isNativeDNSSaving = false
     @Published var proxyProviderEditorContext: ProxyProviderEditorContext?
     @Published var groupEditorContext: GroupEditorContext?
-    @Published var showsSiteChecks = false
+    @Published var networkCheckContext: NetworkCheckContext?
     @Published var customHealthcheckURL: String = ""
     @Published var appliedProviderConfig: AppliedProviderConfig?
     var proxyProviderPresentationGeneration = 0
@@ -291,7 +291,6 @@ final class AppViewModel: ObservableObject {
     @Published var searchFocusRequestID: Int = 0
     @Published var connectionDetailContext: ConnectionListRow?
     @Published var proxyGroupDetailName: String?
-    @Published var batchUnlockSource: BatchUnlockSource?
 
     var hasPresentedSheetContext: Bool {
         self.quickRuleEditorContext != nil
@@ -301,8 +300,7 @@ final class AppViewModel: ObservableObject {
             || self.nativeRuleEditorContext != nil
             || self.connectionDetailContext != nil
             || self.proxyGroupDetailName != nil
-            || self.batchUnlockSource != nil
-            || self.showsSiteChecks
+            || self.networkCheckContext != nil
             || self.showsTrafficStatistics
     }
 

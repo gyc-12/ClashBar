@@ -656,7 +656,11 @@
 "ui.groups.fold" = "折叠连续三次超时的节点";
 "ui.groups.timeouts" = "持续超时（%d）";
 "ui.groups.saved" = "策略组改动已保存并应用。";
-"ui.sites.title" = "出口与站点诊断";
+"ui.network_checks.title" = "网络检测";
+"ui.network_checks.current" = "当前网络";
+"ui.network_checks.batch" = "批量解锁";
+"ui.network_checks.find_nodes" = "查找可用节点";
+"ui.network_checks.busy" = "另一个服务正在批量检测，请等检测完成或先停止检测。";
 "ui.sites.route" = "检测使用的策略组";
 "ui.sites.note" = "通过所选策略组检测下方站点的 HTTPS 2xx/3xx 连通性，不代表可登录或播放。";
 "ui.sites.region_title" = "AI 网页地区可用性";
@@ -778,8 +782,7 @@
 "ui.network.sort.total_desc.short" = "总流量 ↓";
 
 // Batch AI unlock check
-"ui.batch_unlock.menu_action" = "批量检测解锁…";
-"ui.batch_unlock.title" = "批量检测节点解锁";
+"ui.batch_unlock.menu_action" = "批量解锁检测…";
 "ui.batch_unlock.group_label" = "目标策略组";
 "ui.batch_unlock.provider_label" = "目标提供商";
 "ui.batch_unlock.target_label" = "检测目标";

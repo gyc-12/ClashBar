@@ -215,7 +215,7 @@ extension ProxyTabView {
 
         if hasNodes {
             items.append(.action(tr("ui.batch_unlock.menu_action"), symbol: "sparkles") {
-                model.batchUnlockSource = .provider(name)
+                model.networkCheckContext = .batch(.provider(name))
             })
         }
 
@@ -274,9 +274,6 @@ extension ProxyTabView {
 
     var proxyGroupMenuItems: [CompactMenuItem] {
         var items: [CompactMenuItem] = [
-            .action(tr("ui.sites.title")) {
-                appViewModel.showsSiteChecks = true
-            },
             .toggle(tr("ui.groups.fold"), isOn: appViewModel.foldTimeoutNodes) { isOn in
                 appViewModel.foldTimeoutNodes = isOn
             },
@@ -369,6 +366,14 @@ extension ProxyTabView {
                             hideHiddenProxyGroups
                                 ? "ui.action.show_hidden_proxy_groups"
                                 : "ui.action.hide_hidden_proxy_groups"))
+
+                    self.compactTopIcon(
+                        "stethoscope",
+                        label: tr("ui.network_checks.title"),
+                        toneOverride: nativeInfo)
+                    {
+                        appViewModel.networkCheckContext = .current
+                    }
 
                     self.compactTopIcon(
                         "gauge",
@@ -509,7 +514,7 @@ extension ProxyTabView {
                 Task { await model.refreshGroupLatency(group) }
             },
             .action(tr("ui.batch_unlock.menu_action"), symbol: "sparkles") {
-                model.batchUnlockSource = .group(group.name)
+                model.networkCheckContext = .batch(.group(group.name))
             },
             .action(tr("ui.diagnostics.group_details"), symbol: "info.circle") {
                 model.proxyGroupDetailName = group.name

@@ -193,9 +193,11 @@ struct NativePanelVisualTests {
                 try self.render(NativeGroupEditorView(context: context), model: model,
                                 size: CGSize(width: MenuBarLayoutTokens.Sheet.width, height: MenuBarLayoutTokens.Sheet.tallHeight),
                                 scheme: scheme, path: directory.appendingPathComponent("sheet-group-editor-\(suffix)"))
-                try self.render(SiteReachabilityView(), model: model,
-                                size: CGSize(width: MenuBarLayoutTokens.Sheet.wideWidth, height: MenuBarLayoutTokens.Sheet.tallHeight),
+                let checkSize = CGSize(width: NetworkCheckSheet.width, height: MenuBarLayoutTokens.Sheet.tallHeight)
+                try self.render(NetworkCheckSheet(context: .current), model: model, size: checkSize,
                                 scheme: scheme, path: directory.appendingPathComponent("sheet-site-checks-\(suffix)"))
+                try self.render(NetworkCheckSheet(context: .batch(.group("OpenAI"))), model: model, size: checkSize,
+                                scheme: scheme, path: directory.appendingPathComponent("sheet-batch-unlock-\(suffix)"))
                 for operation in [ProxyProviderEditorContext.Operation.add, .edit, .enable, .disable, .delete] {
                     let entry = operation == .add ? nil : providerDocument.entries.first { $0.enabled == (operation != .enable) }
                     let context = ProxyProviderEditorContext(document: providerDocument, operation: operation, entry: entry,

@@ -261,6 +261,20 @@ struct ModalSheetContainer<Content: View, Footer: View>: View {
             }
             .padding(T.space16)
             Divider()
+            ModalSheetPage(content: self.content, footer: self.footer)
+        }
+        .font(.app(size: T.FontSize.body))
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(width: self.width, height: self.height)
+    }
+}
+
+struct ModalSheetPage<Content: View, Footer: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let footer: () -> Footer
+
+    var body: some View {
+        VStack(spacing: 0) {
             ScrollView {
                 self.content()
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -272,8 +286,5 @@ struct ModalSheetContainer<Content: View, Footer: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(T.space16)
         }
-        .font(.app(size: T.FontSize.body))
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(width: self.width, height: self.height)
     }
 }
