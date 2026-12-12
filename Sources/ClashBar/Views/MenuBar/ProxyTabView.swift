@@ -560,6 +560,10 @@ struct ConfigSwitcherMenu: TranslatingView {
 extension ProxyTabView {
     var proxyTabBody: some View {
         VStack(alignment: .leading, spacing: T.sectionSpacing) {
+            if appViewModel.currentMode == .global, let global = rootViewModel.sections.global {
+                proxyGroupInlineRow(global, isGlobalExit: true)
+                    .appSectionCard(padding: T.space6)
+            }
             ProxyTrafficOverviewSection()
             self.proxyQuickRows
             if self.appViewModel.canManageProxyProviders || !self.proxyStore.sortedProxyProviderNames.isEmpty {

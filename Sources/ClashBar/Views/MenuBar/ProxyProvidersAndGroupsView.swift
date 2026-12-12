@@ -306,7 +306,7 @@ extension ProxyTabView {
     }
 
     var proxyGroupsSection: some View {
-        let groups = rootViewModel.filteredProxyGroups
+        let groups = rootViewModel.sections.groups
 
         return VStack(alignment: .leading, spacing: T.space6) {
             self.nodesSectionHeader(
@@ -381,7 +381,7 @@ extension ProxyTabView {
                 }
             }
 
-            if groups.isEmpty {
+            if groups.isEmpty && rootViewModel.sections.global == nil {
                 SheetNote(text: tr("ui.empty.proxy_groups")).padding(.vertical, T.space8)
             } else {
                 VStack(spacing: T.space2) {
@@ -394,10 +394,12 @@ extension ProxyTabView {
         .appSectionCard()
     }
 
-    func proxyGroupInlineRow(_ group: ProxyGroup) -> some View {
+    func proxyGroupInlineRow(_ group: ProxyGroup, isGlobalExit: Bool = false) -> some View {
+        let summary = isGlobalExit ? appViewModel.globalExitSummary() : nil
         let currentNode = group.now ?? tr("ui.common.na")
-        let delaySamples = appViewModel.delaySamples(group: group.name, node: currentNode, fallbackToGroupHistory: true)
-        let delayText = appViewModel.delayText(group: group.name, node: currentNode, fallbackToGroupHistory: true)
+        let resolved = !isGlobalExit || summary != nil
+        let delaySamples = resolved ? appViewModel.delaySamples(group: group.name, node: currentNode, fallbackToGroupHistory: true) : []
+        let delayText = resolved ? appViewModel.delayText(group: group.name, node: currentNode, fallbackToGroupHistory: true) : tr("ui.common.unknown")
         let iconURL = self.proxyGroupIconURL(group)
         let hovered = hoveredProxyGroupName == group.name
         let focused = focusedProxyGroupName == group.name
@@ -420,27 +422,31 @@ extension ProxyTabView {
                     GeometryReader { geo in
                         let columns = self.proxyGroupMainColumnWidths(totalWidth: geo.size.width)
                         HStack(spacing: T.space6) {
-                            Group {
-                                if let iconURL {
-                                    self.proxyGroupLeadingIcon(iconURL)
-                                } else {
-                                    Image(systemName: "point.3.connected.trianglepath.dotted")
-                                        .font(.app(size: T.FontSize.callout)).foregroundStyle(self.nativeIndigo)
+                            if isGlobalExit {
+                                self.globalExitLabel(group: group, summary: summary)
+                            } else {
+                                Group {
+                                    if let iconURL {
+                                        self.proxyGroupLeadingIcon(iconURL)
+                                    } else {
+                                        Image(systemName: "point.3.connected.trianglepath.dotted")
+                                            .font(.app(size: T.FontSize.callout)).foregroundStyle(self.nativeIndigo)
+                                    }
                                 }
+                                .frame(width: 18).accessibilityHidden(true)
+                                Text(group.name)
+                                    .font(.app(size: T.FontSize.body, weight: .semibold))
+                                    .foregroundStyle(nativePrimaryLabel).lineLimit(1).truncationMode(.tail)
+                                    .frame(width: columns.name, alignment: .leading)
+                                Text(currentNode)
+                                    .font(.app(size: T.FontSize.subheadline)).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
+                                    .frame(width: columns.current, alignment: .trailing)
                             }
-                            .frame(width: 18).accessibilityHidden(true)
-                            Text(group.name)
-                                .font(.app(size: T.FontSize.body, weight: .semibold))
-                                .foregroundStyle(nativePrimaryLabel).lineLimit(1).truncationMode(.tail)
-                                .frame(width: columns.name, alignment: .leading)
-                            Text(currentNode)
-                                .font(.app(size: T.FontSize.subheadline)).foregroundStyle(.secondary)
-                                .lineLimit(1).truncationMode(.middle)
-                                .frame(width: columns.current, alignment: .trailing)
                             self.delayBadge(samples: delaySamples, fallbackText: delayText, showsHistory: showLatencyHistory)
                                 .frame(width: columns.delay, alignment: .trailing)
                                 .overlay(alignment: .bottomTrailing) {
-                                    LatencyAgeView(sample: appViewModel.latencySamples(group: group.name, node: currentNode, fallbackToGroupHistory: true).last,
+                                    LatencyAgeView(sample: resolved ? appViewModel.latencySamples(group: group.name, node: currentNode, fallbackToGroupHistory: true).last : nil,
                                                    language: language, interval: group.interval)
                                         .fixedSize(horizontal: true, vertical: false)
                                         .offset(y: 12).opacity(revealed ? 1 : 0).accessibilityHidden(!revealed)
@@ -450,7 +456,8 @@ extension ProxyTabView {
                     }
                     .frame(height: 40)
                     .contentShape(Rectangle())
-                    .help(group.name + "\n" + currentNode + " · " + delayText)
+                    .help(isGlobalExit ? (summary?.fullChainText ?? tr("ui.groups.global_unknown")) + " · " + delayText
+                                        : group.name + "\n" + currentNode + " · " + delayText)
                 })
             .focused($focusedProxyGroupName, equals: group.name)
             .accessibilityAction(named: Text(tr("ui.action.test_latency"))) {
@@ -467,6 +474,26 @@ extension ProxyTabView {
         .padding(.horizontal, T.space4)
         .background(nativeHoverRowBackground(hovered || focused))
         .onHover { hoveredProxyGroupName = self.nextHovered(current: hoveredProxyGroupName, target: group.name, isHovering: $0) }
+    }
+
+    private func globalExitLabel(group: ProxyGroup, summary: ProxySelectionSummary?) -> some View {
+        HStack(spacing: T.space8) {
+            IconBadge(symbol: "globe", tint: nativeAccent, size: 26)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: T.space2) {
+                HStack(spacing: T.space4) {
+                    Text(verbatim: group.name)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8))
+                }
+                .font(.app(size: T.FontSize.caption, weight: .semibold)).foregroundStyle(nativeSecondaryLabel)
+                Text(verbatim: summary?.inlineText ?? tr("ui.groups.global_unknown"))
+                    .font(.app(size: T.FontSize.body, weight: .semibold))
+                    .foregroundStyle(nativePrimaryLabel).lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary?.fullChainText ?? tr("ui.groups.global_unknown"))
     }
 
     private func canEditProxyGroup(named groupName: String) -> Bool {

@@ -255,6 +255,35 @@ struct NativePanelVisualTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["CLASHBAR_TEST_RENDER_DIR"] != nil))
+    func renderGlobalExitForVisualReview() throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["CLASHBAR_TEST_RENDER_DIR"]))
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let environment = try NativeRuleTestEnvironment(coreOverride: DiagnosticsTestCore(), systemProxy: SimulatedProxy())
+        let model = environment.model
+        defer { model.cancelOwnedTasks(); environment.clean() }
+        model.trafficStatisticsEnabled = false
+        try self.populate(environment)
+        model.activeMenuTab = .proxy
+        let extra = (1...8).map { ProxyGroup(name: "Group \($0)", type: "Selector", now: "DIRECT", all: ["DIRECT"]) }
+        model.proxyGroups += extra
+        model.proxyGroups.append(ProxyGroup(name: "GLOBAL", type: "Selector", now: "自动选择",
+                                            all: model.proxyGroups.map(\.name) + ["DIRECT"]))
+        for language in AppLanguage.allCases {
+            model.uiLanguage = language
+            for mode in [CoreMode.global, .rule] {
+                model.currentMode = mode
+                for height: CGFloat in [360, 640] {
+                    let scheme: ColorScheme = height == 360 ? .dark : .light
+                    let layout = PopoverLayoutModel(maxPanelHeight: height, preferredPanelHeight: height)
+                    let name = "\(mode.rawValue)-\(language.rawValue)-\(Int(height)).png"
+                    try self.render(MenuBarRootView(), model: model, size: CGSize(width: MenuBarLayoutTokens.panelWidth, height: height),
+                                    scheme: scheme, layout: layout, path: directory.appendingPathComponent(name))
+                }
+            }
+        }
+    }
+
     private func populate(_ environment: NativeRuleTestEnvironment) throws {
         let model = environment.model
         model.controller = "127.0.0.1:1" // No test ever discovers or contacts the user's controller.

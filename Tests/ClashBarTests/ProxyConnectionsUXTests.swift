@@ -937,6 +937,102 @@ struct ProxyConnectionsUXTests {
         #expect(model.connectionDetailContext == row)
     }
 
+    @Test func globalExitIsFirstInBothSurfacesOnlyInGlobalMode() throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let ordinary = (1...8).map { ProxyGroup(name: "Group \($0)", type: "Selector", now: "DIRECT", all: ["DIRECT"]) }
+        let auto = ProxyGroup(name: "自动选择", type: "URLTest", now: "东京 02", all: ["东京 02", "东京 03"])
+        let global = ProxyGroup(name: "GLOBAL", type: "Selector", now: auto.name, all: ordinary.map(\.name) + [auto.name])
+        let snapshot = ordinary + [auto, global]
+        model.applyProxyGroupsResponse(
+            ProxyGroupsResponse(proxies: Dictionary(uniqueKeysWithValues: snapshot.map { ($0.name, $0) })), proxyProviders: [:])
+        let originalOrder = model.proxyGroups
+        #expect(originalOrder.last?.name == "GLOBAL")
+        let panel = ProxyGroupsViewModel()
+        func present(_ mode: CoreMode) -> [NSMenuItem] {
+            model.currentMode = mode
+            panel.updateFilteredProxyGroups(from: model.proxyGroups, hideHiddenGroups: true, currentMode: mode)
+            let menu = CompactMenu(items: StatusItemController.makeQuickMenuItems(appViewModel: model) {})
+            return menu.menu.items.filter { $0.submenu != nil }
+        }
+
+        let shortcuts = present(.global)
+        #expect(panel.sections.global?.name == "GLOBAL")
+        #expect(panel.sections.groups.map(\.name) == ordinary.map(\.name) + [auto.name])
+        #expect(model.globalExitSummary() == ProxySelectionSummary(inlineText: "自动选择 › 东京 02",
+                                                                   fullChainText: "GLOBAL → 自动选择 → 东京 02"))
+        #expect(shortcuts.count == 6)
+        let pinned = try #require(shortcuts.first)
+        #expect(pinned.title == "GLOBAL · 自动选择 › 东京 02")
+        #expect(pinned.submenu?.items.map(\.title) == global.all)
+        #expect(pinned.submenu?.item(withTitle: auto.name)?.state == .on)
+        #expect(shortcuts.dropFirst().map(\.title) == ordinary.prefix(5).map { $0.name + " · DIRECT" })
+
+        for mode in [CoreMode.rule, .direct] {
+            let normal = present(mode)
+            #expect(panel.sections.global == nil && model.globalExitSummary() == nil)
+            #expect(panel.sections.groups.map(\.name) == ordinary.map(\.name) + [auto.name])
+            #expect(normal.map(\.title) == ordinary.prefix(6).map { $0.name + " · DIRECT" })
+        }
+        #expect(model.proxyGroups == originalOrder)
+        model.proxyGroups = [global, auto] + ordinary
+        #expect(present(.global).filter { $0.title.hasPrefix("GLOBAL · ") }.count == 1)
+        #expect(TestController.calls.isEmpty)
+    }
+
+    @Test func globalExitFollowsChangesAndRejectsUnresolvedSelections() throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        model.currentMode = .global
+        let panel = ProxyGroupsViewModel()
+        func update(_ groups: [ProxyGroup], hideHidden: Bool = true) {
+            model.proxyGroups = groups
+            panel.updateFilteredProxyGroups(from: groups, hideHiddenGroups: hideHidden, currentMode: .global)
+        }
+        let global = ProxyGroup(name: "GLOBAL", type: "Selector", now: "Work", all: ["Work", "DIRECT"])
+        let work = ProxyGroup(name: "Work", type: "Selector", now: "Auto", all: ["Auto"])
+        let auto = ProxyGroup(name: "Auto", type: "URLTest", now: "Tokyo", all: ["Tokyo"])
+        update([work, auto])
+        #expect(panel.sections.global == nil && model.globalExitSummary() == nil)
+        update([global, work, auto])
+        #expect(model.globalExitSummary()?.inlineText == "Work › Auto › Tokyo")
+        update([global, work, ProxyGroup(name: "Auto", type: "URLTest", now: "Osaka", all: ["Osaka"])])
+        #expect(model.globalExitSummary()?.inlineText == "Work › Auto › Osaka")
+        update([global, work, ProxyGroup(name: "Auto", type: "URLTest", all: ["Osaka"])])
+        #expect(model.globalExitSummary() == nil)
+        // Empty groups are absent from the list, but their type still identifies an unresolved selection.
+        model.proxyStore.proxyNodeTypes["Auto"] = "URLTest"
+        update([global, work])
+        #expect(model.globalExitSummary() == nil)
+        update([global, work, ProxyGroup(name: "Auto", type: "Selector", now: "Work", all: ["Work"])])
+        #expect(model.globalExitSummary() == nil)
+        update([ProxyGroup(name: "GLOBAL", type: "Selector", now: "GLOBAL", all: ["GLOBAL"])])
+        #expect(model.globalExitSummary() == nil)
+        update([ProxyGroup(name: "GLOBAL", type: "Selector", all: ["DIRECT"])])
+        #expect(model.globalExitSummary() == nil)
+        update([ProxyGroup(name: "GLOBAL", type: "Selector", now: "DIRECT", all: ["DIRECT"])])
+        #expect(model.globalExitSummary()?.inlineText == "DIRECT" && panel.sections.groups.isEmpty)
+
+        let longName = String(repeating: "Automatic ", count: 5) + "Japan"
+        update([ProxyGroup(name: "GLOBAL", type: "Selector", now: longName, all: [longName]),
+                ProxyGroup(name: longName, type: "URLTest", now: "Tokyo 02", all: ["Tokyo 02"])])
+        let longMenu = CompactMenu(items: StatusItemController.makeQuickMenuItems(appViewModel: model) {})
+        let shortcut = try #require(longMenu.menu.items.first { $0.submenu != nil })
+        #expect(shortcut.title.hasSuffix("Tokyo 02") && shortcut.title.contains("…"))
+        #expect(shortcut.submenu?.item(withTitle: longName)?.state == .on)
+
+        let hidden = ProxyGroup(name: "GLOBAL", type: "Selector", now: "DIRECT", all: ["DIRECT"], hidden: true)
+        update([hidden, work])
+        #expect(panel.sections.global == nil && panel.sections.groups == [work])
+        let menu = CompactMenu(items: StatusItemController.makeQuickMenuItems(appViewModel: model) {})
+        #expect(menu.menu.items.filter { $0.submenu != nil }.map(\.title) == ["Work · Auto"])
+        update([hidden, work], hideHidden: false)
+        #expect(panel.sections.global == hidden && panel.sections.groups == [work])
+        #expect(TestController.calls.isEmpty)
+    }
+
     @Test func quickMenuShowsSixEligibleSelectorsInOrderAndReflectsProxyPorts() async throws {
         let env = try environment()
         defer { env.clean() }

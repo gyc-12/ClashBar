@@ -623,6 +623,7 @@
 "ui.proxy_provider.error.url" = "请输入有效的 HTTP 或 HTTPS 链接。";
 "ui.proxy_provider.error.interval" = "请输入整数秒数：更新间隔可为 0，健康检查间隔须大于 0。";
 "ui.groups.options" = "策略组选项";
+"ui.groups.global_unknown" = "暂无法确认全局出口";
 "ui.groups.selection_and_latency" = "当前选择：%@。延迟：%@。";
 "ui.groups.create" = "新建策略组";
 "ui.groups.edit" = "编辑策略组";
