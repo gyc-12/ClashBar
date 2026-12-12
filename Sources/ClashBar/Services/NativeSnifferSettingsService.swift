@@ -37,6 +37,10 @@ struct NativeSnifferSettingsService {
         guard let text = String(data: bytes, encoding: .utf8), let root = try Yams.load(yaml: text) as? [String: Any] else {
             throw QuickRuleError.invalidConfig
         }
+        return try snapshot(configURL: configURL, bytes: bytes, root: root)
+    }
+
+    func snapshot(configURL: URL, bytes: Data, root: [String: Any]) throws -> NativeSnifferSnapshot {
         let section = try mapping(root["sniffer"])
         let sniff = try mapping(section["sniff"])
         let legacy = (section["sniffing"] as? [String] ?? []).map { $0.uppercased() }

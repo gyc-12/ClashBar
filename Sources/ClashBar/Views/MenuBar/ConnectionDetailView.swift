@@ -39,7 +39,7 @@ struct ConnectionDetailView: TranslatingView {
             ApplicationRuleEditorView(context: context).environmentObject(self.appViewModel)
         }
         .onAppear {
-            self.appViewModel.refreshNativeRuleDocument()
+            self.appViewModel.scheduleNativeSnapshot()
             if self.appViewModel.isRuntimeRunning {
                 Task { await self.appViewModel.refreshProxyGroups(); await self.appViewModel.refreshProvidersAndRules() }
             }

@@ -249,15 +249,22 @@ struct TrafficStatisticsTests {
         let payload = try self.frame([self.connection("one", 1, 2)])
         model.trafficStatisticsEnabled = true
         model.handleConnectionsPayload(payload, targetID: model.currentTrafficStatsTargetID)
+        while model.acquisition.decoding { await Task.yield() }
         #expect(model.connectionsStore.connections.isEmpty && model.connectionsStore.connectionsCount == 0)
         let report = try await model.trafficStatisticsCollector.queryReport(targetID: "local", range: .day, filter: .all)
-        #expect(report.proxyTotal == 3)
+        #expect(report.proxyTotal == 0)
+        let next = try frame([connection("one", 2, 4)])
+        model.handleConnectionsPayload(next, targetID: model.currentTrafficStatsTargetID)
+        let delta = try await model.trafficStatisticsCollector.queryReport(targetID: "local", range: .day, filter: .all)
+        #expect(delta.proxyTotal == 3)
         model.isPanelPresented = true
         model.activeMenuTab = .logs
         model.handleConnectionsPayload(payload, targetID: model.currentTrafficStatsTargetID)
+        while model.acquisition.decoding { await Task.yield() }
         #expect(model.connectionsStore.connectionsCount == 0)
         model.activeMenuTab = .connections
         model.handleConnectionsPayload(payload, targetID: model.currentTrafficStatsTargetID)
+        while model.acquisition.decoding { await Task.yield() }
         #expect(model.connectionsStore.connectionsCount == 1)
 
         let machine = RemoteMachine(name: "Test", host: "127.0.0.1", port: 1)
@@ -276,5 +283,65 @@ struct TrafficStatisticsTests {
         let prepare = sqlite3_prepare_v2(db, "SELECT COUNT(*) FROM traffic_usage_buckets WHERE \(condition)", -1, &statement, nil)
         guard prepare == SQLITE_OK, sqlite3_step(statement) == SQLITE_ROW else { throw CocoaError(.fileReadCorruptFile) }
         return Int(sqlite3_column_int64(statement, 0))
+    }
+}
+
+extension TrafficStatisticsTests {
+    @Test func resumedTargetUsesConnectionStartAndRebasesAfterPauseOrExpiry() async throws {
+        try await withDatabase { url in
+            let collector = TrafficStatisticsCollector(databaseURL: url)
+            let time = Calendar.current.startOfDay(for: Date()).addingTimeInterval(3600)
+            func record(_ target: String, _ bytes: Int, start: String = "first", offset: TimeInterval = 0) throws {
+                var value = connection("same-id", bytes, 0)
+                value["start"] = start
+                collector.enqueue(try frame([value]), targetID: target, now: time.addingTimeInterval(offset))
+            }
+            try record("A", 100)
+            collector.switchTarget()
+            try record("B", 500)
+            collector.switchTarget()
+            try record("A", 125)
+            try record("A", 200, start: "second")
+            let first = try await collector.queryReport(targetID: "A", range: .day, filter: .all, now: time)
+            #expect(first.totalUpload == 325 && first.topApps.first?.connHits == 2)
+            collector.pause(targetID: "A")
+            try record("A", 800)
+            try record("A", 805)
+            try record("B", 600)
+            try record("A", 1000, offset: 3601)
+            try record("A", 1010, offset: 3602)
+            let later = time.addingTimeInterval(3602)
+            let resumed = try await collector.queryReport(targetID: "A", range: .day, filter: .all, now: later)
+            let other = try await collector.queryReport(targetID: "B", range: .day, filter: .all, now: later)
+            #expect(resumed.totalUpload == 340 && other.totalUpload == 500)
+        }
+    }
+
+    @MainActor @Test(arguments: [120, 1000, 5000])
+    func sharedFramePreservesAllIDsAndPausedRows(count: Int) async throws {
+        let env = try NativeRuleTestEnvironment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        model.isPanelPresented = true
+        model.activeMenuTab = .connections
+        let payload = try frame((0..<count).map { connection("id-\($0)", $0, 1) })
+        model.handleConnectionsPayload(payload, targetID: "local")
+        while model.acquisition.decoding { await Task.yield() }
+        let live = model.connectionsStore.connections
+        #expect(live.count == count)
+        let report = try await model.trafficStatisticsCollector.queryReport(targetID: "local", range: .day, filter: .all)
+        #expect(report.proxyTotal == Int64(count * (count + 1) / 2))
+        let list = ConnectionsViewModel()
+        list.sortOption = .uploadDesc
+        list.filterText = "id-"
+        list.togglePause(currentConnections: live)
+        await list.updateVisibleConnections(from: live) { $0.id }.value
+        #expect(list.filteredActiveIDs.count == count && list.visibleRows.count == 120)
+        #expect(list.visibleRows.first?.id == "id-\(count - 1)")
+        await list.updateVisibleConnections(from: Array(live.prefix(1))) { _ in
+            Issue.record("Paused filters ran again")
+            return ""
+        }.value
+        #expect(list.filteredActiveIDs == ["id-0"] && list.visibleRows.count == 120)
     }
 }

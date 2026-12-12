@@ -37,7 +37,10 @@ extension AppViewModel {
         }
         streamCoordinator.onDisconnect = { [weak self] key, message, shouldLog in
             guard let self else { return }
-            if key == StreamKind.connections.key { self.connectionsStore.invalidateStreamSnapshot() }
+            if key == StreamKind.connections.key {
+                self.acquisition.invalidateFrames(collector: self.trafficStatisticsCollector)
+                self.connectionsStore.invalidateStreamSnapshot()
+            }
             guard shouldLog else { return }
             let label = StreamKind.allCases.first(where: { $0.key == key })?.label ?? key
             self.appendLog(
@@ -59,6 +62,7 @@ extension AppViewModel {
         onPayload: @escaping (Data) -> Void)
     {
         if kind == .connections {
+            self.acquisition.invalidateFrames(collector: self.trafficStatisticsCollector)
             self.connectionsStore.invalidateStreamSnapshot()
             currentConnectionsStreamIntervalMilliseconds = nil
         }
@@ -89,6 +93,7 @@ extension AppViewModel {
     func cancelStream(_ kind: StreamKind, resetReconnectState: Bool = true) {
         streamCoordinator.cancel(key: kind.key, resetReconnectState: resetReconnectState)
         if kind == .connections {
+            self.acquisition.invalidateFrames(collector: self.trafficStatisticsCollector)
             self.connectionsStore.invalidateStreamSnapshot()
             currentConnectionsStreamIntervalMilliseconds = nil
         }
@@ -150,15 +155,12 @@ extension AppViewModel {
 
     func handleConnectionsPayload(_ payload: Data, targetID: String) {
         guard !self.isConfiguringConnectionTarget, targetID == self.currentTrafficStatsTargetID else { return }
-        if self.trafficStatisticsEnabled {
-            self.trafficStatisticsCollector.enqueue(payload, targetID: targetID)
-        }
-        guard self.isPanelPresented, self.activeMenuTab == .proxy || self.activeMenuTab == .connections else { return }
-        guard let snapshot = try? self.streamJSONDecoder.decode(ConnectionsSnapshot.self, from: payload) else {
-            self.connectionsStore.invalidateStreamSnapshot()
+        guard isPanelPresented, activeMenuTab == .proxy || activeMenuTab == .connections else {
+            if trafficStatisticsEnabled { trafficStatisticsCollector.enqueue(payload, targetID: targetID) }
             return
         }
-        self.connectionsStore.applySnapshot(snapshot.connections)
+        acquisition.submit(payload, target: targetID, record: trafficStatisticsEnabled,
+                           collector: trafficStatisticsCollector, store: connectionsStore)
     }
 
     func startLogsStream() {

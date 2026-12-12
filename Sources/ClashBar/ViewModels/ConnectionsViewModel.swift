@@ -129,12 +129,21 @@ final class ConnectionsViewModel: ObservableObject {
     @Published var sortOption: ConnectionsSortOption = .default
     @Published var hoveredConnectionID: String?
     @Published private(set) var isPaused: Bool = false
-    static let activeDisplayLimit = 120
+    nonisolated static let activeDisplayLimit = 120
     @Published var section: ConnectionListSection = .active
     @Published private(set) var visibleRows: [ConnectionListRow] = []
     @Published private(set) var filteredActiveIDs: [String] = []
     var visibleConnections: [ConnectionSummary] { self.visibleRows.map(\.connection) }
-    private var pausedConnections: [ConnectionSummary]?
+    private var pausedConnections: [ConnectionSummary]? {
+        didSet {
+            pauseGeneration &+= 1
+            pausedResult = nil
+            refreshTask?.cancel()
+        }
+    }
+    private var pauseGeneration: UInt64 = 0
+    private var pausedResult: (query: Query, result: ResultRows)?
+    private var refreshTask: Task<Void, Never>?
 
     init() {}
 
@@ -172,91 +181,111 @@ final class ConnectionsViewModel: ObservableObject {
         self.transportFilter = .all
     }
 
-    func updateVisibleConnections(
-        from connections: [ConnectionSummary],
-        closed: [ClosedConnectionRecord] = [],
-        searchText: (ConnectionSummary) -> String)
-    {
-        let keyword = self.filterText.trimmed
-        func matches(_ connection: ConnectionSummary) -> Bool {
-            self.transportFilter.matches(connection.metadata?.network)
-                && (keyword.isEmpty || searchText(connection).localizedStandardContains(keyword))
+    @discardableResult
+    func updateVisibleConnections(from connections: [ConnectionSummary], closed: [ClosedConnectionRecord] = [],
+                                  searchText: @escaping @Sendable (ConnectionSummary) -> String) -> Task<Void, Never> {
+        refreshTask?.cancel()
+        let pauseGen = pauseGeneration
+        let query = Query(keyword: filterText.trimmed, transport: transportFilter, sort: sortOption, section: section)
+        let paused = section == .active ? pausedConnections : nil
+        let cached = paused != nil && pausedResult?.query == query ? pausedResult?.result : nil
+        let task = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            let (result, liveIDs) = await Task.detached(priority: .userInitiated) {
+                let result = cached ?? query.evaluate(paused ?? connections, closed: closed, searchText: searchText)
+                guard paused != nil, !result.ids.isEmpty else { return (result, result.ids) }
+                let live = Set(connections.lazy.map(\.id))
+                return (result, result.ids.filter(live.contains))
+            }.value
+            guard let self, !Task.isCancelled, self.pauseGeneration == pauseGen else { return }
+            if paused != nil, self.pausedConnections != nil { self.pausedResult = (query, result) }
+            if self.filteredActiveIDs != liveIDs { self.filteredActiveIDs = liveIDs }
+            if self.visibleRows != result.rows { self.visibleRows = result.rows }
         }
+        refreshTask = task
+        return task
+    }
 
-        var ids: [String] = []
+    private struct ResultRows {
         let rows: [ConnectionListRow]
-        switch self.section {
-        case .active:
-            let source = self.pausedConnections ?? connections
-            let matched = self.hasActiveFilters ? source.filter(matches) : source
-            if self.hasActiveFilters {
-                if self.isPaused {
-                    let activeIDs = Set(connections.lazy.map(\.id))
-                    ids = matched.compactMap { activeIDs.contains($0.id) ? $0.id : nil }
-                } else {
-                    ids = matched.map(\.id)
-                }
+        let ids: [String]
+    }
+
+    private struct Query: Equatable {
+        let keyword: String
+        let transport: ConnectionsTransportFilter
+        let sort: ConnectionsSortOption
+        let section: ConnectionListSection
+
+        func evaluate(_ connections: [ConnectionSummary], closed: [ClosedConnectionRecord],
+                      searchText: (ConnectionSummary) -> String) -> ResultRows {
+            let filtered = !keyword.isEmpty || transport != .all
+            func matches(_ connection: ConnectionSummary) -> Bool {
+                transport.matches(connection.metadata?.network)
+                    && (keyword.isEmpty || searchText(connection).localizedStandardContains(keyword))
             }
-            if self.sortOption == .default {
-                rows = matched.prefix(Self.activeDisplayLimit).map(ConnectionListRow.init(active:))
+            if section == .closed {
+                let matched = filtered ? closed.filter { matches($0.summary) } : closed
+                return ResultRows(rows: sortedConnections(matched.map(ConnectionListRow.init(closed:)), sortOption: sort), ids: [])
+            }
+            let matched = filtered ? connections.filter(matches) : connections
+            let limit = ConnectionsViewModel.activeDisplayLimit
+            let rows: [ConnectionListRow]
+            if sort == .default {
+                rows = matched.prefix(limit).map(ConnectionListRow.init(active:))
             } else {
-                let sorted = self.sortedConnections(matched.map(ConnectionListRow.init(active:)), sortOption: self.sortOption)
-                rows = Array(sorted.prefix(Self.activeDisplayLimit))
+                rows = Array(sortedConnections(matched.map(ConnectionListRow.init(active:)), sortOption: sort).prefix(limit))
             }
-        case .closed:
-            let matched = self.hasActiveFilters ? closed.filter { matches($0.summary) } : closed
-            rows = self.sortedConnections(matched.map(ConnectionListRow.init(closed:)), sortOption: self.sortOption)
+            return ResultRows(rows: rows, ids: filtered ? matched.map(\.id) : [])
         }
-        if ids != self.filteredActiveIDs { self.filteredActiveIDs = ids }
-        if rows != self.visibleRows { self.visibleRows = rows }
-    }
 
-    private func sortedConnections(
-        _ source: [ConnectionListRow],
-        sortOption: ConnectionsSortOption) -> [ConnectionListRow]
-    {
-        switch sortOption {
-        case .default:
-            source
-        case .newest:
-            self.connectionsSortedByTimestamp(source, descending: true)
-        case .oldest:
-            self.connectionsSortedByTimestamp(source, descending: false)
-        case .uploadDesc:
-            self.connectionsSortedByTraffic(source) { $0.upload ?? 0 }
-        case .downloadDesc:
-            self.connectionsSortedByTraffic(source) { $0.download ?? 0 }
-        case .totalDesc:
-            self.connectionsSortedByTraffic(source) { ($0.upload ?? 0) + ($0.download ?? 0) }
-        }
-    }
-
-    private func connectionsSortedByTimestamp(
-        _ source: [ConnectionListRow],
-        descending: Bool) -> [ConnectionListRow]
-    {
-        let fallback: TimeInterval = descending ? -1 : .greatestFiniteMagnitude
-        return source.sorted { lhs, rhs in
-            let left = lhs.timestamp ?? fallback
-            let right = rhs.timestamp ?? fallback
-            if left != right {
-                return descending ? (left > right) : (left < right)
+        private func sortedConnections(
+            _ source: [ConnectionListRow],
+            sortOption: ConnectionsSortOption) -> [ConnectionListRow]
+        {
+            switch sortOption {
+            case .default:
+                source
+            case .newest:
+                self.connectionsSortedByTimestamp(source, descending: true)
+            case .oldest:
+                self.connectionsSortedByTimestamp(source, descending: false)
+            case .uploadDesc:
+                self.connectionsSortedByTraffic(source) { $0.upload ?? 0 }
+            case .downloadDesc:
+                self.connectionsSortedByTraffic(source) { $0.download ?? 0 }
+            case .totalDesc:
+                self.connectionsSortedByTraffic(source) { ($0.upload ?? 0) + ($0.download ?? 0) }
             }
-            return lhs.connection.id.localizedStandardCompare(rhs.connection.id) == .orderedAscending
         }
-    }
 
-    private func connectionsSortedByTraffic(
-        _ source: [ConnectionListRow],
-        _ metric: (ConnectionSummary) -> Int64) -> [ConnectionListRow]
-    {
-        source.sorted { lhs, rhs in
-            let left = metric(lhs.connection)
-            let right = metric(rhs.connection)
-            if left != right {
-                return left > right
+        private func connectionsSortedByTimestamp(
+            _ source: [ConnectionListRow],
+            descending: Bool) -> [ConnectionListRow]
+        {
+            let fallback: TimeInterval = descending ? -1 : .greatestFiniteMagnitude
+            return source.sorted { lhs, rhs in
+                let left = lhs.timestamp ?? fallback
+                let right = rhs.timestamp ?? fallback
+                if left != right {
+                    return descending ? (left > right) : (left < right)
+                }
+                return lhs.connection.id.localizedStandardCompare(rhs.connection.id) == .orderedAscending
             }
-            return (lhs.timestamp ?? -1) > (rhs.timestamp ?? -1)
+        }
+
+        private func connectionsSortedByTraffic(
+            _ source: [ConnectionListRow],
+            _ metric: (ConnectionSummary) -> Int64) -> [ConnectionListRow]
+        {
+            source.sorted { lhs, rhs in
+                let left = metric(lhs.connection)
+                let right = metric(rhs.connection)
+                if left != right {
+                    return left > right
+                }
+                return (lhs.timestamp ?? -1) > (rhs.timestamp ?? -1)
+            }
         }
     }
 }

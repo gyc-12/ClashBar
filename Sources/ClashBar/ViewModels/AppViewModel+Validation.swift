@@ -1,4 +1,5 @@
 import Foundation
+import Yams
 
 @MainActor
 extension AppViewModel {
@@ -60,9 +61,21 @@ extension AppViewModel {
         self.parsedControllerComponents(from: value)?.host
     }
 
+    private func unbracketedHost(_ host: String) -> String {
+        var normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized.hasPrefix("["), normalized.hasSuffix("]"), normalized.count >= 2 {
+            normalized.removeFirst()
+            normalized.removeLast()
+        }
+        return normalized
+    }
+
     private func isLoopbackHost(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
+        let normalized = self.unbracketedHost(host)
+        return normalized == "localhost"
+            || normalized == "127.0.0.1"
+            || normalized == "::1"
+            || normalized == "0:0:0:0:0:0:0:1"
     }
 
     private func appendExternalControllerWarningOnce(key: String, message: String) {
@@ -83,19 +96,18 @@ extension AppViewModel {
     }
 
     @discardableResult
-    func applyExternalControllerFromSelectedConfigFile(configPath: String) -> String {
-        let launchController = self.resolvedControllerFromSelectedConfigFile(configPath: configPath)
-        self.applyExternalControllerFromConfig(launchController)
-        self.syncControllerSecretFromConfigFileIfReadable(configPath: configPath)
-        self.syncExternalUIConfigurationFromConfigFileIfReadable(configPath: configPath)
-        return launchController
-    }
-
-    private func parseExternalController(fromConfigAt configPath: String) -> String? {
-        guard let raw = try? String(contentsOfFile: configPath, encoding: .utf8) else {
-            return nil
+    func applyExternalControllerFromSelectedConfigFile(configPath: String, data: Data? = nil) -> String {
+        let bytes = data ?? (try? Data(contentsOf: URL(fileURLWithPath: configPath)))
+        let raw = bytes.flatMap { String(data: $0, encoding: .utf8) }
+        let values = raw.map(controllerFields) ?? [:]
+        let launchController = resolvedController(values["external-controller"])
+        applyExternalControllerFromConfig(launchController)
+        if raw != nil {
+            applyControllerSecretFromConfig(values["secret"])
+            applyExternalUIConfiguration(hasURL: values["external-ui-url"].trimmedNonEmpty != nil,
+                                         name: values["external-ui-name"])
         }
-        return self.parseYAMLScalarValue(forKey: "external-controller", fromConfigContent: raw)
+        return launchController
     }
 
     private func applyControllerSecretFromConfig(_ rawValue: String?) {
@@ -106,26 +118,6 @@ extension AppViewModel {
         }
         self.refreshControllerUIURL()
         ensureAPIClient()
-    }
-
-    private func syncControllerSecretFromConfigFileIfReadable(configPath: String) {
-        guard let raw = try? String(contentsOfFile: configPath, encoding: .utf8) else {
-            return
-        }
-        let parsedSecret = self.parseYAMLScalarValue(forKey: "secret", fromConfigContent: raw)
-        self.applyControllerSecretFromConfig(parsedSecret)
-    }
-
-    private func syncExternalUIConfigurationFromConfigFileIfReadable(configPath: String) {
-        guard let raw = try? String(contentsOfFile: configPath, encoding: .utf8) else {
-            return
-        }
-
-        let parsedExternalUIURL = self.parseYAMLScalarValue(forKey: "external-ui-url", fromConfigContent: raw)
-        let parsedExternalUIName = self.parseYAMLScalarValue(forKey: "external-ui-name", fromConfigContent: raw)
-        self.applyExternalUIConfiguration(
-            hasURL: parsedExternalUIURL.trimmedNonEmpty != nil,
-            name: parsedExternalUIName)
     }
 
     func applyExternalUIConfiguration(hasURL: Bool, name: String?) {
@@ -145,9 +137,28 @@ extension AppViewModel {
         }
     }
 
-    private func parseYAMLScalarValue(forKey key: String, fromConfigContent raw: String) -> String? {
+    private func controllerFields(_ raw: String) -> [String: String] {
+        let sanitized = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+        let keys: Set<String> = ["external-controller", "external-ui-name", "external-ui-url", "secret"]
+        if let parsed = try? Yams.load(yaml: sanitized) as? [String: Any] {
+            var values: [String: String] = [:]
+            for key in keys {
+                guard let rawValue = parsed[key], !(rawValue is NSNull) else { continue }
+                if let string = rawValue as? String {
+                    let normalized = key == "secret" ? string : string.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !normalized.isEmpty { values[key] = normalized }
+                } else if let bool = rawValue as? Bool {
+                    values[key] = bool ? "true" : "false"
+                } else if let number = rawValue as? NSNumber {
+                    values[key] = number.stringValue
+                }
+            }
+            return values
+        }
+
+        var values: [String: String] = [:]
         var topLevelIndent: Int?
-        for line in raw.split(whereSeparator: \.isNewline) {
+        for line in sanitized.split(whereSeparator: \.isNewline) {
             let lineText = String(line)
             let indent = self.leadingWhitespaceCount(in: lineText)
             let content = String(lineText.dropFirst(indent))
@@ -163,12 +174,16 @@ extension AppViewModel {
                 continue
             }
 
-            guard let value = extractYAMLScalarValue(key: key, fromYAMLLineContent: content) else {
-                continue
+            guard let colon = content.firstIndex(of: ":") else { continue }
+            let key = content[..<colon].trimmingCharacters(in: .whitespaces)
+            guard keys.contains(key) else { continue }
+            if let value = extractYAMLScalarValue(key: key, fromYAMLLineContent: content) {
+                values[key] = value
+            } else {
+                values.removeValue(forKey: key)
             }
-            return value
         }
-        return nil
+        return values
     }
 
     private func extractYAMLScalarValue(key: String, fromYAMLLineContent line: String) -> String? {
@@ -190,10 +205,19 @@ extension AppViewModel {
         value = self.stripYAMLInlineComment(value).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return nil }
 
-        if (value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")) {
-            value.removeFirst()
-            value.removeLast()
-            value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let wasQuoted = value.count >= 2
+            && ((value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'")))
+        if wasQuoted {
+            if let decoded = try? Yams.load(yaml: value) as? String {
+                value = decoded
+            } else {
+                value.removeFirst()
+                value.removeLast()
+            }
+            if key != "secret" {
+                value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return value.isEmpty ? nil : value
         }
 
         guard !value.isEmpty else { return nil }
@@ -204,13 +228,8 @@ extension AppViewModel {
     }
 
     private func normalizedControllerSecret(_ value: String?) -> String? {
-        guard let value else { return nil }
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed == "~" || trimmed.lowercased() == "null" {
-            return nil
-        }
-        return trimmed
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 
     private func normalizedExternalUIName(_ value: String?) -> String? {
@@ -271,13 +290,19 @@ extension AppViewModel {
         return result
     }
 
-    private func resolvedControllerFromSelectedConfigFile(configPath: String) -> String {
-        if let parsed = parseExternalController(fromConfigAt: configPath) {
+    private func resolvedController(_ parsed: String?) -> String {
+        if let parsed {
             guard self.isValidExternalController(parsed) else {
                 self.appendExternalControllerWarningOnce(
                     key: "invalid:\(parsed)",
                     message: "Ignored invalid external-controller value: \(parsed)")
                 return self.defaultControllerAddress
+            }
+            if parsed.hasPrefix("http://") || parsed.hasPrefix("https://"),
+               let components = self.parsedControllerComponents(from: parsed),
+               let hostPort = self.hostPortString(from: components)
+            {
+                return hostPort
             }
             return parsed
         }
@@ -285,13 +310,13 @@ extension AppViewModel {
     }
 
     private func normalizedControllerForClientAccess(_ value: String) -> String {
-        guard var components = parsedControllerComponents(from: value),
+        guard let components = parsedControllerComponents(from: value),
               let host = components.host
         else {
             return value
         }
 
-        let normalizedHost = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalizedHost = self.unbracketedHost(host)
         let replacementHost: String
         switch normalizedHost {
         case "0.0.0.0":
@@ -302,13 +327,11 @@ extension AppViewModel {
             return value
         }
 
-        components.host = replacementHost
-        if value.hasPrefix("http://") || value.hasPrefix("https://") {
-            return components.string ?? value
-        }
-
-        guard let hostPort = hostPortString(from: components) else {
-            return value
+        let hostPort = self.formatHostPort(host: replacementHost, port: components.port)
+        if let scheme = components.scheme?.lowercased(), value.hasPrefix("http://") || value.hasPrefix("https://") {
+            let path = components.percentEncodedPath
+            let query = components.percentEncodedQuery.map { "?\($0)" } ?? ""
+            return "\(scheme)://\(hostPort)\(path)\(query)"
         }
         return hostPort
     }
@@ -317,8 +340,12 @@ extension AppViewModel {
         guard let host = components.host, !host.isEmpty else {
             return nil
         }
+        return self.formatHostPort(host: self.unbracketedHost(host), port: components.port)
+    }
+
+    private func formatHostPort(host: String, port: Int?) -> String {
         let hostSegment = host.contains(":") ? "[\(host)]" : host
-        if let port = components.port {
+        if let port {
             return "\(hostSegment):\(port)"
         }
         return hostSegment

@@ -11,39 +11,52 @@ extension AppViewModel {
         }.value
     }
 
-    func restoreWebDAVBackup(_ backup: WebDAVBackup, directory: URL) async throws -> URL {
-        guard !isRemoteTarget, !isQuickRuleSaving, !isCoreActionProcessing, !isCoreSettingSyncing, !isTunSyncing,
-              configService.configDirectory == directory else { throw QuickRuleError.contextChanged }
-        isQuickRuleSaving = true
+    func restoreWebDAVBackup(_ plan: WebDAVBackupStore.Preview) async throws -> URL {
+        guard canBeginNativeWrite, configService.configDirectory == plan.directory else { throw QuickRuleError.contextChanged }
+        lifecycle.writer = .restore
         defer {
-            isQuickRuleSaving = false
+            lifecycle.writer = nil
             reloadConfigFileList()
         }
         let running = processManager.status
-        let active = appliedProviderConfig?.url ?? defaults.string(forKey: lastSuccessfulConfigPathKey).map { canonicalProviderPath(URL(fileURLWithPath: $0)) }
-        var client: MihomoAPIService?, updated = "", previous = "", activeChange: WebDAVBackupStore.Change?
+        let session = controllerSessionID
+        let active = activeConfigURL
+        let service = quickRuleService
+        let store = WebDAVBackupStore()
+        func checkContext() throws {
+            guard isCurrentControllerSession(session), processManager.status == running, !isRemoteTarget,
+                  configService.configDirectory == plan.directory else { throw QuickRuleError.contextChanged }
+        }
+        var client: MihomoAPIService?
+        var updated = "", previous = ""
+        var activeChange: WebDAVBackupStore.Change?
         var issuedReload = false
-        let safety = try await WebDAVBackupStore().restore(backup, directory: directory, validate: { changes in
-            guard self.processManager.isRunning, let change = changes.first(where: { self.canonicalProviderPath($0.url) == active }),
-                  let original = change.original else { return }
-            let edit = NativeRuleEdit(configURL: change.url, originalConfig: original, targetURL: change.url, originalData: original,
-                                      updatedData: change.updated, provider: nil)
-            let staged = try self.quickRuleService.validationFiles(for: edit)
-            defer { for url in staged.files { try? FileManager.default.removeItem(at: url) } }
-            try await self.processManager.validateConfig(configPath: staged.config.path)
+        let safety = try await store.restore(plan, validate: { changes in
+            try await store.validateCandidates(changes, core: self.processManager)
+            try checkContext()
+            guard let change = changes.first(where: { self.canonicalProviderPath($0.url) == active }) else { return }
+            guard !change.isRuleSet, let original = change.original else { throw WebDAVError.invalidBackup }
             let api = try self.clientOrThrow()
             let runtime: [String: JSONValue] = try await api.request(.getConfigs)
-            guard self.processManager.status == running, !self.isRemoteTarget, self.configService.configDirectory == directory else { throw QuickRuleError.contextChanged }
-            updated = try self.quickRuleService.reloadPayload(change.updated, runtime: runtime)
-            previous = try self.quickRuleService.reloadPayload(original, runtime: runtime)
-            client = api; activeChange = change
+            let baseline = self.appliedProviderConfig?.data ?? original
+            (updated, previous) = try await Task.detached(priority: .utility) {
+                try (service.reloadPayload(change.updated, runtime: runtime), service.reloadPayload(baseline, runtime: runtime))
+            }.value
+            try checkContext()
+            client = api
+            activeChange = change
         }, didWrite: acknowledgeQuickRuleConfigWrite, apply: {
+            try checkContext()
             guard let client else { return }
-            guard self.processManager.status == running, !self.isRemoteTarget else { throw QuickRuleError.contextChanged }
             issuedReload = true
             try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: updated))
+            try checkContext()
         }, restoreRuntime: {
-            if let client, issuedReload { try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: previous)) }
+            guard let client, issuedReload, self.controllerSessionID == session, self.processManager.status == running else { return }
+            let payload = previous
+            try await Task { @MainActor in
+                try await client.requestNoResponse(.putConfigs(force: false, path: "", payload: payload))
+            }.value
         })
         if let activeChange { rememberAppliedProviderConfig(url: activeChange.url, data: activeChange.updated) }
         return safety

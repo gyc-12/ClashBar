@@ -57,23 +57,7 @@ extension AppViewModel {
     }
 
     func refreshNativeProxyProviderDocument() {
-        guard self.canManageProxyProviders, let url = self.configService.selectedConfig else {
-            self.nativeProxyProviderDocument = nil
-            self.nativeProxyProviderError = nil
-            self.nativeProxyProviderNotice = nil
-            return
-        }
-        if let old = self.nativeProxyProviderDocument, self.canonicalProviderPath(old.configURL) != self.canonicalProviderPath(url) {
-            self.nativeProxyProviderNotice = nil
-        }
-        do {
-            let document = try NativeProxyProviderService().read(configURL: url)
-            if document != self.nativeProxyProviderDocument { self.nativeProxyProviderDocument = document }
-            self.nativeProxyProviderError = nil
-        } catch {
-            self.nativeProxyProviderDocument = nil
-            self.nativeProxyProviderError = self.proxyProviderErrorText(error)
-        }
+        refreshNativeRuleDocument()
     }
 
     func openProxyProviderEditor(_ operation: ProxyProviderEditorContext.Operation, name: String? = nil) {
@@ -109,15 +93,15 @@ extension AppViewModel {
     func saveProxyProvider(_ action: NativeProxyProviderAction, document: NativeProxyProviderDocument,
                            fallback: NativeProxyProviderService.Fallback?) async throws -> Bool {
         guard self.canStartProxyProviderEdit, self.isSelectedRoutingConfig(document.configURL) else { throw QuickRuleError.contextChanged }
-        self.isQuickRuleSaving = true  // Existing config/lifecycle write lock shared with native rule edits.
+        self.lifecycle.writer = .providers  // Existing config/lifecycle write lock shared with native rule edits.
         self.isProxyProviderSaving = true
         self.proxyProviderPresentationGeneration &+= 1
-        let refresh = self.providerRefreshTask
+        let refresh = self.controllerSession.providerRefreshTask
         self.cancelProviderRefresh(reason: "superseded")
         defer {
             self.proxyProviderPresentationGeneration &+= 1
             self.isProxyProviderSaving = false
-            self.isQuickRuleSaving = false
+            self.lifecycle.writer = nil
             self.refreshNativeRuleDocument()
             if self.processManager.isRunning, !self.isRemoteTarget {
                 Task { await self.refreshProxyGroups() }

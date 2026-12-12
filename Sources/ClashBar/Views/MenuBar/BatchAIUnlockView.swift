@@ -3,6 +3,22 @@ import SwiftUI
 // swiftlint:disable:next type_name
 private typealias T = MenuBarLayoutTokens
 
+@MainActor
+struct BatchProbeRunID {
+    private var current = UUID()
+
+    @discardableResult
+    mutating func renew() -> UUID {
+        current = UUID()
+        return current
+    }
+
+    func ifCurrent(_ runID: UUID, perform update: () -> Void) {
+        guard runID == current else { return }
+        update()
+    }
+}
+
 struct BatchAIUnlockView: TranslatingView {
     @EnvironmentObject var appViewModel: AppViewModel
     @EnvironmentObject var proxyStore: ProxyStore
@@ -25,6 +41,7 @@ struct BatchAIUnlockView: TranslatingView {
     @State private var errorMessage: String?
     @State private var switchingNode: String?
     @State private var probeTask: Task<Void, Never>?
+    @State private var probeRunID = BatchProbeRunID()
 
     init(initialSource: BatchUnlockSource) {
         self.initialSource = initialSource
@@ -509,6 +526,7 @@ struct BatchAIUnlockView: TranslatingView {
         let target = self.target
         let nodes = selection.nodes
         let providerName = self.resolvedSource?.providerName
+        let runID = self.probeRunID.renew()
         self.probeTask = Task {
             do {
                 try await context.probe.run(
@@ -519,33 +537,40 @@ struct BatchAIUnlockView: TranslatingView {
                     providerName: providerName)
                 { event in
                     await MainActor.run {
-                        self.apply(event)
+                        self.probeRunID.ifCurrent(runID) { self.apply(event) }
                     }
                 }
                 await MainActor.run {
-                    self.isRunning = false
-                    self.isStartingCore = false
-                    self.probeTask = nil
+                    self.probeRunID.ifCurrent(runID) {
+                        self.isRunning = false
+                        self.isStartingCore = false
+                        self.probeTask = nil
+                    }
                 }
             } catch is CancellationError {
                 await MainActor.run {
-                    self.finishAsCancelled()
+                    self.probeRunID.ifCurrent(runID) { self.finishAsCancelled() }
                 }
             } catch let error as BatchAIUnlockError {
                 await MainActor.run {
-                    self.errorMessage = self.errorText(for: error)
-                    self.finishAsCancelled()
+                    self.probeRunID.ifCurrent(runID) {
+                        self.errorMessage = self.errorText(for: error)
+                        self.finishAsCancelled()
+                    }
                 }
             } catch {
                 await MainActor.run {
-                    self.errorMessage = error.localizedDescription
-                    self.finishAsCancelled()
+                    self.probeRunID.ifCurrent(runID) {
+                        self.errorMessage = error.localizedDescription
+                        self.finishAsCancelled()
+                    }
                 }
             }
         }
     }
 
     private func stopProbe() {
+        self.probeRunID.renew()
         self.probeTask?.cancel()
         self.probeTask = nil
         if self.isRunning {

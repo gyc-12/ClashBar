@@ -113,21 +113,41 @@ private enum PortableMihomoYAML {
         }
         return ["-----begin ", "bearer ", "basic ", "password=", "token=", "secret="].contains { string.localizedCaseInsensitiveContains($0) }
     }
-    static func encode(_ root: [String: Any]) throws -> Data { Data(try Yams.dump(object: root, allowUnicode: true).utf8) }
+    static func encode(_ root: [String: Any], custom: Set<Int>) throws -> Data {
+        let text = try Yams.dump(object: root, width: -1, allowUnicode: true)
+        guard !custom.isEmpty else { return Data(text.utf8) }
+        guard let nodes = try Yams.compose(yaml: text)?["rules"]?.sequence else { throw WebDAVError.invalidBackup }
+        var lines = text.components(separatedBy: "\n")
+        for (index, node) in nodes.enumerated() where custom.contains(index) {
+            guard let line = node.mark?.line, lines.indices.contains(line - 1) else { throw WebDAVError.invalidBackup }
+            lines[line - 1] += " # " + NativeRuleService.customMarker
+        }
+        let data = Data(lines.joined(separator: "\n").utf8)
+        guard try NativeRuleService.customIndices(data: data, rules: root["rules"] as? [String] ?? []) == custom else {
+            throw WebDAVError.invalidBackup
+        }
+        return data
+    }
 
     static func portable(_ data: Data, name: String) throws -> WebDAVBackup.File {
         let root = try document(data)
         let shared = root.filter { canExport($0.key, $0.value) }
         let kept = root.keys.filter { shared[$0] == nil && knownKeys.contains($0) }.sorted()
-        return try .init(name: name, content: encode(shared), localSections: kept)
+        let custom = try NativeRuleService.customIndices(data: data, rules: shared["rules"] as? [String] ?? [])
+        return try .init(name: name, content: encode(shared, custom: custom), localSections: kept)
     }
     static func merged(_ file: WebDAVBackup.File, original: Data?) throws -> Data {
         let local = try original.map(document) ?? [:]
         guard file.localSections.allSatisfy({ local[$0] != nil }) else { throw WebDAVError.missingLocal(file.name) }
         var restored = try document(file.content)
         for (key, value) in local where file.localSections.contains(key) || !canExport(key, value) { restored[key] = value }
-        if let original, NSDictionary(dictionary: restored).isEqual(to: local) { return original }
-        let yaml = try encode(restored)
+        let rules = restored["rules"] as? [String] ?? []
+        let keepLocalRules = file.localSections.contains("rules") || local["rules"].map { !canExport("rules", $0) } == true
+        let source = keepLocalRules ? (original ?? file.content) : file.content
+        let custom = try NativeRuleService.customIndices(data: source, rules: rules)
+        if let original, NSDictionary(dictionary: restored).isEqual(to: local),
+           try NativeRuleService.customIndices(data: original, rules: rules) == custom { return original }
+        let yaml = try encode(restored, custom: custom)
         // Disabled provider definitions are local metadata stored as YAML comments; keep their private values on this Mac.
         if let original, let text = String(data: original, encoding: .utf8),
            let start = text.range(of: "# clashbar:disabled-proxy-providers begin"),
@@ -154,26 +174,116 @@ struct WebDAVBackupStore {
         try result.validate(); return result
     }
 
-    struct Change { let url: URL; let original: Data?; let updated: Data }
+    struct Change: Sendable {
+        let url: URL
+        let original: Data?
+        let updated: Data
+        let isRuleSet: Bool
+    }
 
-    /// Spans the core reload so a failed apply can restore both files and the former runtime payload.
-    @MainActor func restore(_ backup: WebDAVBackup, directory: URL,
-                           validate: ([Change]) async throws -> Void = { _ in },
-                           didWrite: (URL) -> Void = { _ in },
-                           apply: () async throws -> Void = {}, restoreRuntime: () async throws -> Void = {}) async throws -> URL {
+    struct Preview: Sendable {
+        let directory: URL
+        let createdAt: Date
+        let hostName: String
+        let files: [Change]
+        let missingLocal: [String]
+        var changes: [Change] { files.filter { $0.original != $0.updated } }
+        var added: Int { files.filter { $0.original == nil }.count }
+        var overwritten: Int { changes.count - added }
+        var unchanged: Int { files.count - changes.count }
+    }
+
+    func preview(_ backup: WebDAVBackup, directory: URL) async throws -> Preview {
         try backup.validate()
-        let manager = FileManager.default
+        var missing: [String] = []
         var changes: [Change] = [], originalBytes = 0
         for file in backup.files {
             let url = directory.appendingPathComponent(file.name)
             let old = try Self.readFile(url)
             originalBytes += old?.count ?? 0
             guard originalBytes <= WebDAVBackup.maxTotalBytes else { throw WebDAVError.size }
-            let next = try PortableMihomoYAML.merged(file, original: old)
-            guard next.count <= WebDAVBackup.maxFileBytes else { throw WebDAVError.size }
-            if old != next { changes.append(.init(url: url, original: old, updated: next)) }
+            try Task.checkCancellation()
+            let next: Data
+            do { next = try PortableMihomoYAML.merged(file, original: old) }
+            catch WebDAVError.missingLocal { missing.append(file.name); continue }
+            let root = try PortableMihomoYAML.document(next)
+            let isRuleSet = root["payload"] != nil
+            if isRuleSet {
+                let validPayload: Bool = if root["payload"] is NSNull {
+                    true
+                } else if let rules = root["payload"] as? [String] {
+                    rules.allSatisfy { !$0.trimmed.isEmpty }
+                } else {
+                    false
+                }
+                guard root.count == 1, validPayload else { throw WebDAVError.invalidBackup }
+            } else if root.isEmpty { throw WebDAVError.invalidBackup }
+            changes.append(.init(url: url, original: old, updated: next, isRuleSet: isRuleSet))
         }
+        return Preview(directory: directory, createdAt: backup.createdAt, hostName: backup.hostName,
+                       files: changes, missingLocal: missing)
+    }
+
+    func validateCandidates(_ changes: [Change], core: any MihomoControlling) async throws {
+        var temporary: [URL] = []
+        defer { temporary.forEach { try? FileManager.default.removeItem(at: $0) } }
+        var staged: [URL: URL] = [:]
+        for change in changes {
+            let url = change.url.deletingLastPathComponent().appendingPathComponent(".clashbar-check-\(UUID()).yaml")
+            staged[change.url.standardizedFileURL.resolvingSymlinksInPath()] = url
+            temporary.append(url)
+            if change.isRuleSet { try Self.writePrivate(change.updated, to: url) }
+        }
+        for change in changes where !change.isRuleSet {
+            try Task.checkCancellation()
+            guard let url = staged[change.url.standardizedFileURL.resolvingSymlinksInPath()] else { throw WebDAVError.conflict }
+            let home = MihomoProcessManager.resolveWorkingDirectoryURL(configPath: change.url.path)
+            var root = try PortableMihomoYAML.document(change.updated)
+            var redirected = false
+            for section in ["rule-providers", "proxy-providers"] {
+                guard var definitions = root[section] as? [String: [String: Any]] else { continue }
+                for (name, definition) in definitions where definition["type"] as? String == "file" {
+                    guard let path = definition["path"] as? String else { continue }
+                    let original = URL(fileURLWithPath: path, relativeTo: home).absoluteURL.standardizedFileURL.resolvingSymlinksInPath()
+                    if let candidate = staged[original] {
+                        definitions[name]?["path"] = candidate.path
+                        redirected = true
+                    }
+                }
+                root[section] = definitions
+            }
+            let bytes = try redirected ? PortableMihomoYAML.encode(root, custom: []) : change.updated
+            try Self.writePrivate(bytes, to: url)
+        }
+        for change in changes where !change.isRuleSet {
+            try Task.checkCancellation()
+            guard let url = staged[change.url.standardizedFileURL.resolvingSymlinksInPath()] else { throw WebDAVError.conflict }
+            try await core.validateConfig(configPath: url.path)
+        }
+    }
+
+    func restore(_ backup: WebDAVBackup, directory: URL,
+                 didWrite: @MainActor (URL) -> Void = { _ in },
+                 apply: @MainActor () async throws -> Void = {},
+                 restoreRuntime: @MainActor () async throws -> Void = {}) async throws -> URL {
+        let plan = try await preview(backup, directory: directory)
+        return try await restore(plan, didWrite: didWrite, apply: apply, restoreRuntime: restoreRuntime)
+    }
+
+    /// Spans the core reload so a failed apply can restore both files and the former runtime payload.
+    func restore(_ plan: Preview, validate: @MainActor ([Change]) async throws -> Void = { _ in },
+                 didWrite: @MainActor (URL) -> Void = { _ in },
+                 apply: @MainActor () async throws -> Void = {},
+                 restoreRuntime: @MainActor () async throws -> Void = {}) async throws -> URL {
+        if let name = plan.missingLocal.first { throw WebDAVError.missingLocal(name) }
+        let directory = plan.directory
+        let manager = FileManager.default
+        let changes = plan.changes
         try await validate(changes)
+        try Task.checkCancellation()
+        for file in plan.files {
+            guard try Self.readFile(file.url) == file.original else { throw WebDAVError.conflict }
+        }
         let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
         let safety = directory.appendingPathComponent(".clashbar-restore-\(stamp)-\(UUID())", isDirectory: true)
         try manager.createDirectory(at: safety, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -188,9 +298,15 @@ struct WebDAVBackupStore {
                 try Task.checkCancellation()
                 guard try Self.readFile(change.url) == change.original else { throw WebDAVError.conflict }
                 try Self.replace(change.updated, at: change.url, creating: change.original == nil)
-                written.append(change); didWrite(change.url)
+                written.append(change)
+                await didWrite(change.url)
             }
-            attemptedApply = true; try await apply()
+            try Task.checkCancellation()
+            for file in plan.files {
+                guard try Self.readFile(file.url) == file.updated else { throw WebDAVError.conflict }
+            }
+            attemptedApply = true
+            try await apply()
         } catch {
             let failure = error
             var recovered = true
@@ -199,7 +315,7 @@ struct WebDAVBackupStore {
                     guard try Self.readFile(change.url) == change.updated else { throw WebDAVError.conflict }
                     if let original = change.original { try Self.replace(original, at: change.url, creating: false) }
                     else { try manager.removeItem(at: change.url) }
-                    didWrite(change.url)
+                    await didWrite(change.url)
                 } catch { recovered = false }
             }
             if attemptedApply { do { try await restoreRuntime() } catch { recovered = false } }

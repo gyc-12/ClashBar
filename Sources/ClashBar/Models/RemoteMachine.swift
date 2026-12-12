@@ -8,6 +8,10 @@ struct RemoteMachine: Identifiable, Codable, Equatable, Hashable {
     var secret: String?
     var useHTTPS: Bool
 
+    func hasSameConnection(as other: RemoteMachine) -> Bool {
+        self.host == other.host && self.port == other.port && self.secret == other.secret && self.useHTTPS == other.useHTTPS
+    }
+
     var controllerAddress: String {
         if self.useHTTPS {
             return "https://\(self.host):\(self.port)"

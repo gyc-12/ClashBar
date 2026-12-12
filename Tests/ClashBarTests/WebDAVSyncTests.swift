@@ -121,3 +121,49 @@ struct WebDAVSyncTests {
         await #expect(throws: WebDAVError.status(401)) { try await denied.list(settings, password: "bad") }
     }
 }
+
+extension WebDAVSyncTests {
+    @Test func customMarkerRoundTripsByIndexAndPreviewRejectsStaleFiles() async throws {
+        let source = try folder(), dest = try folder()
+        defer { for url in [source, dest] { try? FileManager.default.removeItem(at: url) } }
+        let rules = "rules:\n  - MATCH,DIRECT # private-note\n  - MATCH,DIRECT # clashbar:custom private-comment\n"
+        let local = dest.appendingPathComponent("config.yaml")
+        try Data(rules.utf8).write(to: source.appendingPathComponent("config.yaml"))
+        try Data("rules:\n  - MATCH,DIRECT\n  - MATCH,DIRECT\n".utf8).write(to: local)
+        let unchanged = dest.appendingPathComponent("same.yaml")
+        for dir in [source, dest] { try Data("mode: rule\n".utf8).write(to: dir.appendingPathComponent("same.yaml")) }
+        try Data("payload: [example.org]\n".utf8).write(to: source.appendingPathComponent("domains.yaml"))
+        let store = WebDAVBackupStore()
+        let backup = try store.capture(directory: source, appVersion: "1", hostName: "Mac")
+        #expect(!backup.files.contains { String(decoding: $0.content, as: UTF8.self).contains("private-") })
+        let plan = try await store.preview(WebDAVBackup.decode(backup.encoded()), directory: dest)
+        #expect(plan.added == 1 && plan.overwritten == 1 && plan.unchanged == 1)
+        #expect(plan.changes.filter(\.isRuleSet).count == 1)
+        try Data("mode: direct\n".utf8).write(to: unchanged)
+        await #expect(throws: WebDAVError.conflict) { try await store.restore(plan) }
+        #expect(!FileManager.default.fileExists(atPath: dest.appendingPathComponent("domains.yaml").path))
+        _ = try await store.restore(backup, directory: dest)
+        let restored = try NativeRuleService(homeDirectory: dest).read(configURL: local)
+        #expect(restored.entries.map(\.isCustom) == [false, true])
+        let after = try await store.preview(backup, directory: dest)
+        #expect(after.unchanged == 3)
+    }
+
+    @Test func previewListsMissingDependenciesAndRejectsMalformedRuleSets() async throws {
+        let dest = try folder()
+        defer { try? FileManager.default.removeItem(at: dest) }
+        let store = WebDAVBackupStore()
+        let backup = WebDAVBackup(schemaVersion: 1, createdAt: Date(), appVersion: "1", hostName: "Mac", files: [
+            .init(name: "private.yaml", content: Data("mode: rule".utf8), localSections: ["secret"])
+        ])
+        let plan = try await store.preview(backup, directory: dest)
+        #expect(plan.missingLocal == ["private.yaml"] && plan.changes.isEmpty)
+        for yaml in ["payload: invalid", "payload: [1]", "payload: ['']", "payload: []\nmode: rule"] {
+            let invalid = archive([("rules.yml", yaml)])
+            await #expect(throws: WebDAVError.invalidBackup) { try await store.preview(invalid, directory: dest) }
+        }
+        let emptyRuleSet = archive([("empty-rules.yml", "payload:\n")])
+        let emptyPlan = try await store.preview(emptyRuleSet, directory: dest)
+        #expect(emptyPlan.changes.count == 1 && emptyPlan.changes[0].isRuleSet)
+    }
+}

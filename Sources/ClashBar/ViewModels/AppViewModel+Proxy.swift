@@ -12,8 +12,11 @@ extension AppViewModel {
         if !isModeSwitchEnabled || modeSwitchInFlight || target == currentMode {
             return
         }
+        let controllerSession = self.controllerSessionID
         modeSwitchInFlight = true
-        defer { modeSwitchInFlight = false }
+        defer {
+            if self.controllerSessionID == controllerSession { modeSwitchInFlight = false }
+        }
 
         let previous = currentMode
         let session = self.connectionsStore.sessionID
@@ -40,48 +43,67 @@ extension AppViewModel {
     }
 
     func toggleSystemProxy(_ enabled: Bool) async {
-        isProxySyncing = true
-        self.systemProxyEnableIntentInFlight = enabled
-        self.clearSystemProxyOpenFailureHint()
-        defer { isProxySyncing = false }
-        defer { self.systemProxyEnableIntentInFlight = false }
-
+        guard !self.isProxySyncing, !self.isConfiguringConnectionTarget, !self.isCoreActionProcessing else { return }
+        var shouldRefreshStatusAfterSync = false
         do {
+            isProxySyncing = true
+            self.systemProxyEnableIntentInFlight = enabled
+            self.clearSystemProxyOpenFailureHint()
+            defer {
+                isProxySyncing = false
+                self.systemProxyEnableIntentInFlight = false
+            }
+
             if enabled {
                 let target = try await resolveSystemProxyTargetFromRuntimeConfig()
-                try await applySystemProxy(enabled: true, host: target.host, ports: target.ports)
+                guard self.isRemoteTarget || self.processManager.isRunning else { return }
+                try await enableManagedSystemProxy(host: target.host, ports: target.ports)
                 try await self.applyCurrentSystemProxyExceptionsIfNeeded()
+                guard self.managedProxyTarget != nil else { return }
                 systemProxyActiveDisplay = self.buildSystemProxyDisplayString(host: target.host, ports: target.ports)
             } else {
-                try await applySystemProxy(enabled: false, host: self.controllerHost(), ports: .disabled)
+                if let target = self.managedProxyTarget {
+                    try await self.clearManagedSystemProxy(target)
+                }
+                self.isSystemProxyEnabled = false
+                self.forgetSystemProxyRecovery()
                 systemProxyActiveDisplay = nil
             }
 
-            try await self.clientOrThrow()
-                .requestNoResponse(.patchConfigs(body: ["mode": .string(currentMode.rawValue)]))
+            if self.isRemoteTarget || self.processManager.isRunning {
+                try await self.clientOrThrow()
+                    .requestNoResponse(.patchConfigs(body: ["mode": .string(currentMode.rawValue)]))
+            }
 
-            isSystemProxyEnabled = enabled
+            guard self.isSystemProxyEnabled == enabled else { return }
             self.clearSystemProxyOpenFailureHint()
             self.systemProxyHelperFailureReason = nil
             self.systemProxyHelperFailureMessage = nil
             if enabled {
                 await self.refreshSystemProxyHelperRuntimeSnapshot()
+                appendLog(level: "info", message: tr("log.system_proxy.toggled", tr("log.system_proxy.enabled")))
             } else {
                 self.resetSystemProxyObservedState()
             }
-            let state = enabled ? tr("log.system_proxy.enabled") : tr("log.system_proxy.disabled")
-            appendLog(level: "info", message: tr("log.system_proxy.toggled", state))
+        } catch is CancellationError {
+            return
         } catch {
-            appendLog(level: "error", message: tr("log.system_proxy.toggle_failed", systemProxyErrorMessage(error)))
+            let errorMessage = systemProxyErrorMessage(error)
+            appendLog(level: "error", message: tr("log.system_proxy.toggle_failed", errorMessage))
             if enabled {
                 self.updateSystemProxyOpenFailureHint(for: error)
+            } else {
+                self.systemProxyOpenFailureHint = tr("log.system_proxy.cleanup_failed", errorMessage)
             }
             await self.refreshSystemProxyHelperStatus()
             if enabled || self.isSystemProxyEnabled {
-                await refreshSystemProxyStatus()
+                shouldRefreshStatusAfterSync = true
             } else {
                 self.resetSystemProxyObservedState()
             }
+        }
+        if shouldRefreshStatusAfterSync {
+            await refreshSystemProxyStatus()
         }
     }
 
@@ -116,22 +138,25 @@ extension AppViewModel {
         self.managedEndpointProxyCommandHost()
     }
 
+    nonisolated static func terminalProxyCommand(host: String, ports: SystemProxyPorts) -> String? {
+        guard let host = host.trimmedNonEmpty, ports.hasEnabledPort else { return nil }
+        let address = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        var variables: [String] = []
+        if let port = ports.httpsPort { variables.append("https_proxy=http://\(address):\(port)") }
+        if let port = ports.httpPort { variables.append("http_proxy=http://\(address):\(port)") }
+        if let port = ports.socksPort { variables.append("all_proxy=socks5://\(address):\(port)") }
+        return "export " + variables.joined(separator: " ")
+    }
+
     private func copyProxyCommand(host: String) {
         let ports = currentSystemProxyPortsFromState()
-        let httpPort = ports.httpPort ?? ports.socksPort ?? effectiveMixedPort()
-        let socksPort = ports.socksPort ?? ports.httpPort ?? httpPort
-        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        let formattedHost = (trimmedHost.contains(":") && !trimmedHost.hasPrefix("[")) ? "[\(trimmedHost)]" :
-            trimmedHost
-        let script = "export https_proxy=http://\(formattedHost):\(httpPort) "
-            + "http_proxy=http://\(formattedHost):\(httpPort) "
-            + "all_proxy=socks5://\(formattedHost):\(socksPort)"
+        guard let script = Self.terminalProxyCommand(host: host, ports: ports) else { return }
         copyTextToPasteboard(script)
         appendLog(level: "info", message: tr("log.proxy_export.copied"))
         self.statusItemBanner = StatusItemBanner(
             symbolName: "doc.on.clipboard.fill",
             title: tr("ui.banner.copied.title"),
-            primaryDetail: "\(host):\(httpPort)",
+            primaryDetail: self.buildSystemProxyDisplayString(host: host, ports: ports) ?? host,
             secondaryDetail: nil)
     }
 
@@ -162,11 +187,15 @@ extension AppViewModel {
         await self.closeConnections(ConnectionScope.group(group).matchingIDs(in: active), client: client, session: session)
     }
 
-    func refreshGroupLatency(_ group: ProxyGroup, syncHistory: Bool = true) async {
+    func refreshGroupLatency(_ group: ProxyGroup, syncHistory: Bool = true, expectedGeneration: Int? = nil) async {
+        if let expectedGeneration, expectedGeneration != self.proxyProviderPresentationGeneration { return }
         guard !self.isQuickRuleSaving, !self.groupLatencyLoading.contains(group.name) else { return }
+        let session = self.controllerSessionID
         let generation = self.proxyProviderPresentationGeneration
         groupLatencyLoading.insert(group.name)
-        defer { groupLatencyLoading.remove(group.name) }
+        defer {
+            if self.controllerSessionID == session { groupLatencyLoading.remove(group.name) }
+        }
 
         let testURL = self.healthcheckSettings(for: group).url ?? defaultHealthcheckURL
         let timeout = group.timeout.flatMap { $0 > 0 ? $0 : nil } ?? defaultHealthcheckTimeoutMilliseconds
@@ -197,7 +226,7 @@ extension AppViewModel {
         await withTaskGroup(of: Void.self) { taskGroup in
             for group in groups {
                 taskGroup.addTask { [weak self] in
-                    await self?.refreshGroupLatency(group, syncHistory: false)
+                    await self?.refreshGroupLatency(group, syncHistory: false, expectedGeneration: generation)
                 }
             }
         }
@@ -211,10 +240,13 @@ extension AppViewModel {
     func refreshProxyLatency(group: String, node: String) async {
         let key = ProxyLatencyTestKey(group: group, node: node)
         guard !self.isQuickRuleSaving, !self.proxyLatencyTesting.contains(key) else { return }
+        let session = self.controllerSessionID
         let generation = self.proxyProviderPresentationGeneration
 
         self.proxyLatencyTesting.insert(key)
-        defer { self.proxyLatencyTesting.remove(key) }
+        defer {
+            if self.controllerSessionID == session { self.proxyLatencyTesting.remove(key) }
+        }
 
         let proxyGroup = self.proxyGroups.first { $0.name == group }
         let testURL = proxyGroup.flatMap { self.healthcheckSettings(for: $0).url } ?? defaultHealthcheckURL
@@ -575,8 +607,10 @@ extension AppViewModel {
     }
 
     private func runConnectionMutation(actionName: String, operation: @escaping () async throws -> Void) async {
+        let session = self.controllerSessionID
         await runNoResponseAction(actionName) {
             try await operation()
+            guard self.isCurrentControllerSession(session) else { return }
             await self.refreshConnections()
         }
     }

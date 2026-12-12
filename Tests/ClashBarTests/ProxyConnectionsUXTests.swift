@@ -10,11 +10,14 @@ private final class TestController: URLProtocol, @unchecked Sendable {
     enum Reply {
         case http(Int, Data = Data())
         case offline
+        case hold
         case afterTargetChange(Data, @MainActor @Sendable () -> Void)
     }
 
     struct State {
         var calls: [String] = []
+        var requests: [URLRequest] = []
+        var held: TestController?
         var replies: [String: Reply] = [
             "GET /proxies": .http(200, Data(#"{"proxies":{}}"#.utf8)),
             "GET /providers/proxies": .http(200, Data(#"{"providers":{}}"#.utf8)),
@@ -30,15 +33,33 @@ private final class TestController: URLProtocol, @unchecked Sendable {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.state.withLock { if $0.held === self { $0.held = nil } }
+    }
+
+    static func releaseHeldRequest(status: Int = 204, data: Data = Data()) {
+        let pending = state.withLock { state in
+            defer { state.held = nil }
+            return state.held
+        }
+        if let pending, let url = pending.request.url {
+            pending.finish(url, status: status, data: data)
+        }
+    }
+
     override func startLoading() {
         guard let url = request.url, let method = request.httpMethod else { return }
+        // Keep mocked streams open until cancellation; only REST calls receive canned replies.
+        if url.scheme == "ws" || url.scheme == "wss" { return }
         let key = "\(method) \(url.path(percentEncoded: true))"
         let reply = Self.state.withLock { state in
             state.calls.append(key)
+            state.requests.append(request)
             return state.replies[key] ?? .http(method == "GET" ? 404 : 204)
         }
         switch reply {
+        case .hold:
+            Self.state.withLock { $0.held = self }
         case .offline:
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
         case let .http(status, data):
@@ -64,12 +85,13 @@ private final class TestController: URLProtocol, @unchecked Sendable {
 @Suite(.serialized)
 @MainActor
 struct ProxyConnectionsUXTests {
-    private func environment() throws -> NativeRuleTestEnvironment {
+    private func environment(systemProxy: SimulatedProxy = SimulatedProxy(),
+                             core: any MihomoControlling = DiagnosticsTestCore()) throws -> NativeRuleTestEnvironment {
         TestController.state.withLock { $0 = TestController.State() }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [TestController.self]
         let session = URLSession(configuration: configuration)
-        let environment = try NativeRuleTestEnvironment(coreOverride: DiagnosticsTestCore(), session: session)
+        let environment = try NativeRuleTestEnvironment(coreOverride: core, systemProxy: systemProxy, session: session)
         let model = environment.model
         model.controller = "127.0.0.1:1"
         model.apiClient = MihomoAPIService(controller: model.controller, secret: nil, session: session)
@@ -78,6 +100,475 @@ struct ProxyConnectionsUXTests {
         model.statusBarDisplayMode = .iconOnly
         model.trafficStatisticsEnabled = false
         return environment
+    }
+
+    private func waitForHeldRequest() async throws {
+        let deadline = ContinuousClock.now + .seconds(1)
+        while TestController.state.withLock({ $0.held == nil }), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(TestController.state.withLock { $0.held != nil })
+    }
+
+    @Test(arguments: [false, true])
+    func providerLoopStopsAtTargetChange(rulesOnly: Bool) async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "New", host: "new.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        let providers = Data(#"{"providers":{"a":{},"b":{}}}"#.utf8)
+        TestController.reply(.http(200, providers), to: "GET /providers/proxies")
+        TestController.reply(.http(200, providers), to: "GET /providers/rules")
+        let first = rulesOnly ? "PUT /providers/rules/a" : "PUT /providers/proxies/a"
+        TestController.reply(.hold, to: first)
+        let refresh: Task<Void, Never>
+        if rulesOnly {
+            refresh = Task { await model.refreshRuleProviders() }
+        } else {
+            model.enqueueProviderRefresh(trigger: .start)
+            refresh = try #require(model.controllerSession.providerRefreshTask)
+        }
+        try await waitForHeldRequest()
+        await model.switchToMachineTarget(.remote(machine))
+        TestController.releaseHeldRequest()
+        await refresh.value
+        #expect(model.isRemoteTarget && model.controllerSession.providerRefreshTask == nil && !model.isRuleProvidersRefreshing)
+        #expect(TestController.calls.filter { $0.hasPrefix("PUT") } == [first])
+        let remote = TestController.state.withLock { $0.requests.filter { $0.url?.host == machine.host } }
+        #expect(!remote.isEmpty && remote.allSatisfy { $0.httpMethod == "GET" && $0.url?.path.hasPrefix("/providers") == false })
+    }
+
+    @Test(arguments: [false, true])
+    func returningToStoppedLocalRestoresOnlyLocalState(persisted: Bool) async throws {
+        let env = try environment(core: RuleTestCore())
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        model.settingsMixedPort = "8123"
+        let local = model.currentEditableSettingsSnapshot()
+        if persisted { model.persistEditableSettingsSnapshot() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid", secret: "remote-only")
+        model.remoteMachineStore.addMachine(machine)
+        let config = Data(#"{"mixed-port":9999,"allow-lan":true,"mode":"global","log-level":"debug"}"#.utf8)
+        TestController.reply(.http(200, config), to: "GET /configs")
+        await model.switchToMachineTarget(.remote(machine))
+        try #require(model.isRemoteTarget && model.settingsMixedPort == "9999")
+        let calls = TestController.calls
+        await model.switchToMachineTarget(.local)
+        #expect(TestController.calls == calls)
+        #expect(model.statusText == "Stopped" && model.apiStatus == .unknown)
+        #expect(model.currentEditableSettingsSnapshot() == local && model.mixedPort == 0)
+        #expect(model.loadPersistedEditableSettingsSnapshot() == (persisted ? local : nil))
+        #expect(model.lastSyncedEditableSettings == nil && model.pendingAppLaunchOverlaySettings == nil)
+        #expect(model.displayedRuleItems.count == 3 && model.acquisition.mediumFrequencyTask == nil)
+        model.scheduleProxyPortsAutoSaveIfNeeded()
+        #expect(!model.canEditControllerSettings && model.controllerSession.proxyPortsAutoSaveTask == nil)
+    }
+
+    @Test func returningToRunningLocalReadsCurrentSettingsWithoutReplayingDefaults() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        try Data("external-controller: 127.0.0.1:1\nsecret: local-test\nrules: [MATCH]\n".utf8).write(to: env.config)
+        model.settingsMixedPort = "8123"
+        model.persistEditableSettingsSnapshot()
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid", secret: "remote-test")
+        model.remoteMachineStore.addMachine(machine)
+        model.isPanelPresented = true
+        await model.switchToMachineTarget(.remote(machine))
+        TestController.reply(.http(200, Data(#"{"mixed-port":8765}"#.utf8)), to: "GET /configs")
+        await model.switchToMachineTarget(.local)
+        let requests = TestController.state.withLock { $0.requests.filter { $0.url?.host == "127.0.0.1" } }
+        #expect(requests.contains { $0.url?.path == "/configs" })
+        #expect(requests.allSatisfy { $0.httpMethod == "GET" && $0.value(forHTTPHeaderField: "Authorization") == "Bearer local-test" })
+        #expect(model.settingsMixedPort == "8765" && model.loadPersistedEditableSettingsSnapshot()?.mixedPort == "8765")
+        #expect(model.apiStatus == .healthy && model.acquisition.mediumFrequencyTask != nil && model.webSocketTask(for: .connections) != nil)
+    }
+
+    @Test func localCrashDuringRemoteSessionPreservesTunIntentAndDropsRemoteSecret() async throws {
+        let env = try environment(core: RuleTestCore())
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        model.isTunEnabled = true
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid", secret: "remote-only")
+        model.remoteMachineStore.addMachine(machine)
+        await model.switchToMachineTarget(.remote(machine))
+        await model.handleLocalCoreTermination(code: 1)
+        try Data([0xff]).write(to: env.config)
+        await model.switchToMachineTarget(.local)
+        #expect(model.controllerSecret == nil && model.apiClient?.secret == nil)
+        #expect(!model.isTunEnabled && model.pendingCoreFeatureRecoveryState?.tunEnabled == true)
+        #expect(TestController.state.withLock { $0.requests.allSatisfy { $0.url?.host == machine.host } })
+    }
+
+    @Test(arguments: [false, true])
+    func selectionProbeSurvivesManagerDismissalButStopsOnQuit(quit: Bool) async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        TestController.reply(.hold, to: "GET /version")
+        let selection = Task { await model.switchToMachineTarget(.remote(machine)) }
+        try await waitForHeldRequest()
+        TestController.reply(.http(200, Data(#"{"version":"new"}"#.utf8)), to: "GET /version")
+        model.remoteMachineStore.checkAllConnectivity()
+        model.remoteMachineStore.stopPeriodicConnectivityChecks()
+        if quit { model.cancelOwnedTasks() }
+        TestController.releaseHeldRequest(status: 200)
+        await selection.value
+        #expect(model.isRemoteTarget == !quit)
+        #expect(TestController.calls.contains("GET /configs") == !quit)
+    }
+
+    @Test func supersededSelectionCannotBindAfterNewerSelectionFails() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let first = RemoteMachine(name: "First", host: "first.invalid")
+        let second = RemoteMachine(name: "Second", host: "second.invalid")
+        model.remoteMachineStore.addMachine(first)
+        model.remoteMachineStore.addMachine(second)
+        TestController.reply(.hold, to: "GET /version")
+        let selection = Task { await model.switchToMachineTarget(.remote(first)) }
+        try await waitForHeldRequest()
+        TestController.reply(.offline, to: "GET /version")
+        await model.switchToMachineTarget(.remote(second))
+        TestController.releaseHeldRequest(status: 200)
+        await selection.value
+        #expect(!model.isRemoteTarget && !TestController.calls.contains("GET /configs"))
+    }
+
+    @Test(arguments: [204, 500])
+    func lateProviderResultDoesNotFinishNewMachinesUpdate(status: Int) async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        TestController.reply(.hold, to: "PUT /providers/proxies/shared")
+        let update = Task { await model.updateProxyProvider(name: "shared") }
+        try await waitForHeldRequest()
+        await model.switchToMachineTarget(.remote(machine))
+        model.providerUpdating.insert("shared")
+        let logs = model.errorLogs
+        TestController.releaseHeldRequest(status: status)
+        await update.value
+        #expect(model.providerUpdating.contains("shared"))
+        #expect(model.errorLogs == logs)
+    }
+
+    @Test func lateModeSwitchDoesNotBlockOrFinishNewMachinesSwitch() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        TestController.reply(.hold, to: "PATCH /configs")
+        let change = Task { await model.switchMode(to: .global) }
+        try await waitForHeldRequest()
+        await model.switchToMachineTarget(.remote(machine))
+        #expect(!model.modeSwitchInFlight)
+        model.modeSwitchInFlight = true
+        TestController.releaseHeldRequest(status: 500)
+        await change.value
+        #expect(model.modeSwitchInFlight && model.currentMode == .rule)
+    }
+
+    @Test func oldConnectionCloseCannotReopenStreamOnStoppedLocalCore() async throws {
+        let env = try environment(core: RuleTestCore())
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        model.isPanelPresented = true
+        await model.switchToMachineTarget(.remote(machine))
+        TestController.reply(.hold, to: "DELETE /connections/old")
+        let close = Task { await model.closeConnection(id: "old") }
+        try await waitForHeldRequest()
+        await model.switchToMachineTarget(.local)
+        let logs = model.errorLogs
+        TestController.releaseHeldRequest()
+        await close.value
+        #expect(model.webSocketTask(for: .connections) == nil && model.errorLogs == logs)
+    }
+
+    @Test(arguments: [false, true])
+    func lateLatencyResultPreservesNewMachinesActivity(group: Bool) async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        TestController.reply(.hold, to: group ? "GET /group/Work/delay" : "GET /proxies/node/delay")
+        let measurement = Task {
+            if group {
+                await model.refreshGroupLatency(ProxyGroup(name: "Work", all: ["node"]))
+            } else {
+                await model.refreshProxyLatency(group: "Work", node: "node")
+            }
+        }
+        try await waitForHeldRequest()
+        await model.switchToMachineTarget(.remote(machine))
+        model.groupLatencyLoading.insert("Work")
+        model.proxyLatencyTesting.insert(ProxyLatencyTestKey(group: "Work", node: "node"))
+        TestController.releaseHeldRequest(status: 504)
+        await measurement.value
+        #expect(model.groupLatencyLoading.contains("Work") && model.isProxyLatencyTesting(group: "Work", node: "node"))
+    }
+
+    @Test func changingTargetCancelsPendingLocalWrites() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "New", host: "new.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        let snapshot = model.currentEditableSettingsSnapshot()
+        model.pendingAppLaunchOverlaySettings = snapshot
+        model.controllerSession.startupRefreshTask = Task { try? await Task.sleep(for: .seconds(5)) }
+        let startup = try #require(model.controllerSession.startupRefreshTask)
+        model.deferredEditableSettingsOverlay = (snapshot, "test-overlay")
+        TestController.reply(.hold, to: "GET /version")
+        model.scheduleDeferredEditableSettingsOverlaySync()
+        let overlay = try #require(model.controllerSession.deferredEditableSettingsOverlayTask)
+        try await waitForHeldRequest()
+        TestController.reply(.http(200, Data(#"{"version":"new"}"#.utf8)), to: "GET /version")
+        model.scheduleProxyPortsAutoSaveIfNeeded()
+        let ports = try #require(model.controllerSession.proxyPortsAutoSaveTask)
+        await model.switchToMachineTarget(.remote(machine))
+        TestController.releaseHeldRequest()
+        await overlay.value
+        await ports.value
+        #expect(model.isRemoteTarget && startup.isCancelled && overlay.isCancelled && ports.isCancelled)
+        #expect(model.pendingAppLaunchOverlaySettings == nil && model.deferredEditableSettingsOverlay == nil)
+        #expect(!TestController.calls.contains("PATCH /configs"))
+    }
+
+    @Test func activeMachineEditRebindsTransportAndReportsUnreachableAddress() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        var machine = RemoteMachine(name: "Old", host: "old.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        model.isPanelPresented = true
+        await model.switchToMachineTarget(.remote(machine))
+        let initial = model.controllerSessionID
+        let stream = try #require(model.webSocketTask(for: .connections))
+        machine.name = "New"
+        model.remoteMachineStore.machineStatuses[machine.id] = .failed(reason: "Stale timeout")
+        #expect(await model.saveRemoteMachine(machine) == .saved)
+        #expect(model.controllerSessionID == initial)
+        machine.host = "new.invalid"
+        machine.port = 9443
+        machine.useHTTPS = true
+        machine.secret = "test-only"
+        #expect(await model.saveRemoteMachine(machine) == .saved)
+        #expect(model.controllerSessionID != initial && model.controller == machine.controllerAddress)
+        #expect(model.apiClient?.secret == machine.secret && model.controllerSecret == machine.secret)
+        let replacement = try #require(model.webSocketTask(for: .connections))
+        #expect(replacement !== stream && model.acquisition.mediumFrequencyTask != nil)
+        let requests = TestController.state.withLock { $0.requests }
+        #expect(requests.contains { $0.url?.absoluteString == "https://new.invalid:9443/configs" &&
+            $0.value(forHTTPHeaderField: "Authorization") == "Bearer test-only" })
+        machine.host = "unreachable.invalid"
+        TestController.reply(.offline, to: "GET /configs")
+        TestController.reply(.offline, to: "GET /version")
+        let failedResult = await model.saveRemoteMachine(machine)
+        guard case .rebindFailed = failedResult else {
+            Issue.record("Expected rebindFailed, got \(failedResult)")
+            return
+        }
+        #expect(model.apiStatus == .failed && model.apiClient?.controller == machine.controllerAddress)
+        #expect(!model.remoteMachineStore.statusFor(machine.id).isConnected)
+        let failedSession = model.controllerSessionID
+        TestController.reply(.http(200, Data(#"{"version":"restored"}"#.utf8)), to: "GET /version")
+        TestController.reply(.http(200, Data("{}".utf8)), to: "GET /configs")
+        #expect(await model.saveRemoteMachine(machine) == .saved)
+        #expect(model.controllerSessionID != failedSession && model.apiStatus == .healthy)
+        #expect(model.remoteMachineStore.statusFor(machine.id).isConnected)
+    }
+
+    @Test(arguments: [false, true])
+    func restartOnlyRestoresProxyWhenStillAvailable(takenOver: Bool) async throws {
+        let proxy = SimulatedProxy()
+        let env = try environment(systemProxy: proxy)
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let ports = AppViewModel.resolveSystemProxyPorts(mixedPort: 7890, httpPort: nil, socksPort: nil)
+        try await model.enableManagedSystemProxy(host: "127.0.0.1", ports: ports)
+        await model.stopCore()
+        if takenOver { try await proxy.enable(host: "company.invalid", ports: ports) }
+        TestController.reply(.http(200, Data(#"{"mixed-port":7890}"#.utf8)), to: "GET /configs")
+        await model.restoreCoreFeaturesAfterStartupIfNeeded()
+        #expect(proxy.snapshot.host == (takenOver ? "company.invalid" : "127.0.0.1"))
+        #expect(proxy.snapshot.current == ports)
+        #expect((model.managedProxyTarget == nil) == takenOver)
+        #expect(model.pendingCoreFeatureRecoveryState == nil)
+        model.shutdownForTermination()
+        #expect((proxy.snapshot.current != nil) == takenOver)
+    }
+
+    @Test func failedRemoteBindingDiscardsSettingsAndAllowsRetryAfterOtherRefreshes() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "Remote", host: "remote.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        model.settingsMixedPort = "12345"
+        model.mixedPort = 12345
+        model.isTunEnabled = true
+        TestController.reply(.offline, to: "GET /configs")
+        await model.switchToMachineTarget(.remote(machine))
+        let failedSession = model.controllerSessionID
+        #expect(!model.isRuntimeRunning && !model.isTunEnabled && !model.isTunToggleEnabled)
+        #expect(model.mixedPort == 0 && model.settingsMixedPort != "12345")
+        model.scheduleProxyPortsAutoSaveIfNeeded()
+        #expect(model.controllerSession.proxyPortsAutoSaveTask == nil)
+        await model.applyProxyPorts(autoSaved: true)
+        #expect(!TestController.calls.contains("PATCH /configs"))
+        await model.runRefresh {}
+        #expect(model.apiStatus == .failed)
+        TestController.reply(.http(200, Data(#"{"mixed-port":8888}"#.utf8)), to: "GET /configs")
+        #expect(await model.saveRemoteMachine(machine) == .saved)
+        #expect(model.controllerSessionID != failedSession && model.isRuntimeRunning && model.isTunToggleEnabled)
+        #expect(model.settingsMixedPort == "8888" && model.controllerSession.proxyPortsAutoSaveTask == nil)
+    }
+
+    @Test func machineChangeBlockedDuringCoreSettingsAndTunOperations() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "New", host: "new.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        let session = model.controllerSessionID
+        model.coreActionState = .starting
+        await model.switchToMachineTarget(.remote(machine))
+        model.coreActionState = .idle
+        model.settingsSyncingKey = "ports"
+        await model.switchToMachineTarget(.remote(machine))
+        model.settingsSyncingKey = nil
+        model.isTunSyncing = true
+        await model.switchToMachineTarget(.remote(machine))
+        #expect(model.controllerSessionID == session && TestController.calls.isEmpty)
+    }
+
+    @Test func terminalCommandUsesOnlyAvailableProtocols() {
+        func command(mixed: Int? = nil, http: Int? = nil, socks: Int? = nil, host: String = "127.0.0.1") -> String? {
+            let ports = AppViewModel.resolveSystemProxyPorts(mixedPort: mixed, httpPort: http, socksPort: socks)
+            return AppViewModel.terminalProxyCommand(host: host, ports: ports)
+        }
+        #expect(command(mixed: 7890, http: 8080, socks: 1080) ==
+            "export https_proxy=http://127.0.0.1:7890 http_proxy=http://127.0.0.1:7890 all_proxy=socks5://127.0.0.1:7890")
+        #expect(command(http: 8080) == "export https_proxy=http://127.0.0.1:8080 http_proxy=http://127.0.0.1:8080")
+        #expect(command(socks: 1080) == "export all_proxy=socks5://127.0.0.1:1080")
+        #expect(command(mixed: 0, http: -1, socks: 65536) == nil)
+        #expect(command(http: 8080, host: " ") == nil)
+        for host in ["2001:db8::1", "[2001:db8::1]"] {
+            #expect(command(http: 8080, socks: 1080, host: host) ==
+                "export https_proxy=http://[2001:db8::1]:8080 http_proxy=http://[2001:db8::1]:8080 all_proxy=socks5://[2001:db8::1]:1080")
+        }
+    }
+
+    @Test func managedCommandUsesRemoteHostAndRuntimePort() throws {
+        let env = try environment()
+        defer { env.model.cancelOwnedTasks(); env.clean() }
+        let model = env.model
+        let remote = RemoteMachine(name: "Remote", host: "proxy.example.org", port: 9443, useHTTPS: true)
+        model.remoteMachineStore.addMachine(remote)
+        model.remoteMachineStore.selectTarget(.remote(remote))
+        model.controller = remote.controllerAddress
+        model.mixedPort = 0
+        model.port = 0
+        model.socksPort = 1080
+        let command = AppViewModel.terminalProxyCommand(host: model.managedEndpointProxyCommandHostDisplay(),
+                                                       ports: model.currentSystemProxyPortsFromState())
+        #expect(command == "export all_proxy=socks5://proxy.example.org:1080")
+    }
+
+    @Test func stoppedLocalCoreDoesNotSchedulePolling() async throws {
+        let env = try NativeRuleTestEnvironment()
+        defer { env.model.cancelOwnedTasks(); env.clean() }
+        let model = env.model
+        model.controller = "127.0.0.1:1"
+        model.isLatestAppReleaseCheckInFlight = true
+        model.setPanelVisibility(true)
+        model.startPolling()
+        await Task.yield()
+        #expect(model.acquisition.mediumFrequencyTask == nil && model.acquisition.lowFrequencyTask == nil)
+        #expect(model.streamCoordinator.streamWebSocketTasks.isEmpty)
+    }
+
+    @Test func openingProxyPanelFetchesEachEndpointOnce() async throws {
+        let env = try environment()
+        defer { env.model.cancelOwnedTasks(); env.clean() }
+        let model = env.model
+        model.isLatestAppReleaseCheckInFlight = true
+        model.activeMenuTab = .proxy
+        TestController.reply(.http(200, Data(#"{"providers":{}}"#.utf8)), to: "GET /providers/rules")
+        TestController.reply(.http(200, Data(#"{"rules":[{"type":"MATCH","proxy":"DIRECT"}]}"#.utf8)), to: "GET /rules")
+        model.setPanelVisibility(true)
+        #expect(model.acquisition.mediumFrequencyTask != nil && model.acquisition.lowFrequencyTask != nil)
+        #expect(Set(model.streamCoordinator.streamWebSocketTasks.keys) == ["connections", "memory", "traffic"])
+        let deadline = ContinuousClock.now + .seconds(3)
+        while model.ruleItems.isEmpty && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(model.ruleItems.count == 1)
+        #expect(TestController.calls.sorted() == ["GET /configs", "GET /providers/proxies", "GET /providers/rules",
+                                                  "GET /proxies", "GET /rules", "GET /version"])
+        model.setPanelVisibility(false)
+        #expect(model.acquisition.mediumFrequencyTask == nil && model.acquisition.lowFrequencyTask == nil)
+    }
+
+    @Test func networkBounceRestoresOnlyRequiredPolling() async throws {
+        let env = try environment()
+        defer { env.model.cancelOwnedTasks(); env.clean() }
+        let model = env.model
+        model.isPanelPresented = true
+        model.startPolling()
+        model.lifecycle.writer = .rules
+        model.handleNetworkReachabilityStatus(.offline)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !model.shouldResumeCoreAfterNetworkRecovery && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(model.shouldResumeCoreAfterNetworkRecovery)
+        #expect(model.acquisition.mediumFrequencyTask != nil)
+        model.cancelPolling()
+        model.lifecycle.writer = nil
+        model.handleNetworkReachabilityStatus(.online)
+        await model.networkAutoStartTask?.value
+        #expect(!model.shouldResumeCoreAfterNetworkRecovery)
+        #expect(model.acquisition.mediumFrequencyTask != nil && model.acquisition.lowFrequencyTask != nil)
+        #expect(model.webSocketTask(for: .connections) != nil)
+        #expect(model.webSocketTask(for: .logs) == nil)
+        model.handleNetworkReachabilityStatus(.offline)
+        model.handleNetworkReachabilityStatus(.online)
+        await model.networkAutoStartTask?.value
+        #expect(model.acquisition.mediumFrequencyTask != nil)
+    }
+
+    @Test func cancelledAndSupersededRefreshPreserveHealthAndError() async throws {
+        let env = try environment()
+        defer { env.model.cancelOwnedTasks(); env.clean() }
+        let model = env.model
+        model.apiStatus = .unknown
+        model.lastAPIRefreshErrorFingerprint = "prior"
+        await model.runRefresh { throw CancellationError() }
+        #expect(model.apiStatus == .unknown)
+        await model.runRefresh { throw URLError(.cancelled) }
+        #expect(model.apiStatus == .unknown)
+        await model.runRefresh { model.cancelPolling() }
+        #expect(model.apiStatus == .unknown)
+        await model.runRefresh {
+            model.cancelPolling()
+            throw URLError(.timedOut)
+        }
+        #expect(model.apiStatus == .unknown && model.lastAPIRefreshErrorFingerprint == "prior")
+        await model.runRefresh { throw URLError(.timedOut) }
+        #expect(model.apiStatus == .degraded)
+        await model.runRefresh {}
+        #expect(model.apiStatus == .healthy && model.lastAPIRefreshErrorFingerprint == nil)
     }
 
     private func connection(_ id: String, chains: [String] = [], host: String? = nil, process: String? = nil,
@@ -276,12 +767,14 @@ struct ProxyConnectionsUXTests {
         model.handleConnectionsPayload(frame, targetID: local)
         #expect(store.connections.isEmpty)
         model.handleConnectionsPayload(frame, targetID: model.currentTrafficStatsTargetID)
+        while model.acquisition.decoding { await Task.yield() }
         #expect(store.connectionsCount == 1 && store.closedConnections.isEmpty)
         model.handleConnectionsPayload(Data("{}".utf8), targetID: model.currentTrafficStatsTargetID)
+        while model.acquisition.decoding { await Task.yield() }
         #expect(!store.hasLiveSnapshot && store.connectionsCount == 1 && store.closedConnections.isEmpty)
     }
 
-    @Test func filteringAndSortingUseEveryMatchAndPausedActionsOnlyTargetLiveIDs() {
+    @Test func filteringAndSortingUseEveryMatchAndPausedActionsOnlyTargetLiveIDs() async {
         let list = ConnectionsViewModel()
         let work = (0..<132).map { connection("w\($0)", host: "work.test", upload: Int64($0)) }
         let others = [connection("udp", host: "work.test", network: "udp"), connection("other", host: "else.test")]
@@ -289,14 +782,14 @@ struct ProxyConnectionsUXTests {
         list.filterText = "Work"
         list.transportFilter = .tcp
         list.sortOption = .uploadDesc
-        func update(_ live: [ConnectionSummary], closed: [ClosedConnectionRecord] = []) {
-            list.updateVisibleConnections(from: live, closed: closed) { $0.metadata?.host ?? "" }
+        func update(_ live: [ConnectionSummary], closed: [ClosedConnectionRecord] = []) async {
+            await list.updateVisibleConnections(from: live, closed: closed) { $0.metadata?.host ?? "" }.value
         }
-        update(all)
+        await update(all)
         #expect(list.visibleRows.count == 120 && list.visibleRows.first?.connection.id == "w131")
         #expect(list.filteredActiveIDs == work.map(\.id))
         list.togglePause(currentConnections: all)
-        update([work[130]] + others + [connection("new", host: "work.test")])
+        await update([work[130]] + others + [connection("new", host: "work.test")])
         #expect(list.filteredActiveIDs == ["w130"])
 
         let time = Date(timeIntervalSince1970: 100)
@@ -305,11 +798,11 @@ struct ProxyConnectionsUXTests {
                       ClosedConnectionRecord(summary: work[1], closedAt: time.addingTimeInterval(10))]
         list.section = .closed
         list.sortOption = .newest
-        update(all, closed: closed)
+        await update(all, closed: closed)
         #expect(list.visibleRows.map(\.connection.id) == ["w1", "w0"] && list.filteredActiveIDs.isEmpty)
         #expect(list.visibleRows.first?.closedAt == closed.last?.closedAt)
         list.sortOption = .oldest
-        update(all, closed: closed)
+        await update(all, closed: closed)
         #expect(list.visibleRows.map(\.connection.id) == ["w0", "w1"])
     }
 
@@ -498,5 +991,246 @@ struct ProxyConnectionsUXTests {
         #expect(expandedLeft.attachmentSide == .left)
         #expect(expandedLeft.frame.width == 625)
         #expect(expandedLeft.frame.maxX == 801)
+    }
+}
+
+private final class RuntimeTestCore: MihomoControlling, Sendable {
+    private let running = OSAllocatedUnfairLock(initialState: true)
+    let validations = OSAllocatedUnfairLock(initialState: [Data]())
+    var isRunning: Bool { running.withLock { $0 } }
+    var status: CoreLifecycleStatus { isRunning ? .running(pid: 42) : .stopped }
+    var detectedBinaryPath: String? { nil }
+    func validateConfigAsync(configPath: String) async throws {
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: configPath))
+        validations.withLock { $0.append(bytes) }
+        if String(decoding: bytes, as: UTF8.self).contains("invalid-candidate") { throw QuickRuleError.invalidConfig }
+    }
+    func startAsync(configPath: String, controller: String) async throws -> CoreLifecycleStatus {
+        running.withLock { $0 = true }
+        return status
+    }
+    func restartAsync(configPath: String, controller: String) async throws -> CoreLifecycleStatus {
+        stopImmediately()
+        throw URLError(.cannotConnectToHost)
+    }
+    func stop() { running.withLock { $0 = false } }
+    func stopAsync() async { stopImmediately() }
+}
+
+extension ProxyConnectionsUXTests {
+    @Test func subscriptionMenuTracksFailureAndRetriesThroughAutomaticUpdate() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let name = env.config.lastPathComponent
+        let original = try Data(contentsOf: env.config)
+        let source = RemoteConfigSubscription(urlString: "https://feed.invalid/profile", autoUpdateEnabled: true)
+        model.syncConfigDisplayState()
+        model.remoteConfigSubscriptions[name] = source
+        TestController.reply(.http(200, Data("invalid: yaml".utf8)), to: "GET /profile")
+        await model.updateAllRemoteConfigFiles()
+        #expect(model.remoteConfigMenuState(for: name).phase == .failed)
+        #expect(try Data(contentsOf: env.config) == original)
+        #expect(TestController.calls == ["GET /version", "GET /profile"])
+        let replacement = Data("rules: ['MATCH,DIRECT']\n".utf8)
+        model.remoteConfigSubscriptions[name] = source
+        TestController.reply(.http(200, replacement), to: "GET /profile")
+        await model.performDueRemoteConfigAutoUpdatesIfNeeded()
+        #expect(model.remoteConfigMenuState(for: name).phase == .idle)
+        #expect(model.remoteConfigSubscriptions[name]?.lastUpdateCheckAt != nil)
+        #expect(try Data(contentsOf: env.config) == replacement)
+        #expect(TestController.calls.filter { $0 == "PUT /configs" }.count == 1)
+    }
+
+    @Test func subscriptionReplacementDetectsConcurrentEditsAndValidatesNewImports() async throws {
+        let core = RuntimeTestCore()
+        let env = try environment(core: core)
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let changed = Data("rules: ['MATCH,REJECT']\n".utf8)
+        let candidate = Data("rules: ['MATCH,DIRECT']\n".utf8)
+        do {
+            _ = try await model.replaceNativeConfig(at: env.config) {
+                try changed.write(to: env.config)
+                return candidate
+            }
+            Issue.record("Overwrote a concurrent edit")
+        } catch QuickRuleError.contextChanged {}
+        #expect(try Data(contentsOf: env.config) == changed)
+        let new = env.config.deletingLastPathComponent().appendingPathComponent("added.yaml")
+        for invalid in ["not: a-config", "rules: [invalid-candidate]"] {
+            await #expect(throws: QuickRuleError.self) {
+                try await model.replaceNativeConfig(at: new) { Data(invalid.utf8) }
+            }
+            #expect(!FileManager.default.fileExists(atPath: new.path))
+        }
+        let result = try await model.replaceNativeConfig(at: new) { candidate }
+        #expect(result == .saved && TestController.calls.isEmpty)
+        #expect(try Data(contentsOf: new) == candidate)
+        #expect(core.validations.withLock { $0.count } == 2)
+        #expect(model.configFileSignatureSnapshot["added.yaml"] != nil)
+        #expect(!model.isQuickRuleSaving)
+    }
+
+    @Test func activeReplacementRollsBackRejectedReloadAndKeepsBackup() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let original = try Data(contentsOf: env.config)
+        let candidate = Data("rules: ['MATCH,DIRECT']\n".utf8)
+        model.rememberAppliedProviderConfig(url: env.config, data: original)
+        TestController.reply(.hold, to: "PUT /configs")
+        let task = Task { try await model.replaceNativeConfig(at: env.config) { candidate } }
+        try await waitForHeldRequest()
+        #expect(try Data(contentsOf: env.config) == candidate)
+        #expect(model.isQuickRuleSaving && !model.canChangeMachineTarget)
+        TestController.reply(.http(204), to: "PUT /configs")
+        TestController.releaseHeldRequest(status: 500)
+        await #expect(throws: APIError.self) { try await task.value }
+        #expect(TestController.calls == ["GET /configs", "PUT /configs", "PUT /configs"])
+        #expect(try Data(contentsOf: env.config) == original)
+        #expect(model.appliedProviderConfig?.data == original && !model.isQuickRuleSaving)
+        let files = try FileManager.default.contentsOfDirectory(at: env.config.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+        let backup = try #require(files.first { $0.lastPathComponent.contains(".clashbar-backup-") })
+        #expect(try Data(contentsOf: backup) == original)
+        let result = try await model.replaceNativeConfig(at: env.config) { candidate }
+        #expect(result == .applied && model.appliedProviderConfig?.data == candidate)
+        let unchanged = try await model.replaceNativeConfig(at: env.config) { candidate }
+        #expect(unchanged == .unchanged)
+    }
+
+    @Test func selectionCommitsOnlyAfterControllerIsReadyAndCoalescesPendingChoices() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let directory = env.config.deletingLastPathComponent()
+        let first = directory.appendingPathComponent("first.yaml")
+        let latest = directory.appendingPathComponent("latest.yaml")
+        for file in [first, latest] {
+            try Data("external-controller: 127.0.0.1:1\nrules: ['MATCH,DIRECT']\n".utf8).write(to: file)
+        }
+        model.reloadConfigFileList()
+        model.coreActionState = .starting
+        await model.selectConfigFile(named: first.lastPathComponent)
+        await model.selectConfigFile(named: latest.lastPathComponent)
+        #expect(model.lifecycle.pendingSelection?.lastPathComponent == latest.lastPathComponent)
+        model.coreActionState = .idle
+        TestController.reply(.hold, to: "GET /configs")
+        let switching = Task { await model.applyPendingSelection() }
+        try await waitForHeldRequest()
+        #expect(model.isSelectedRoutingConfig(env.config) && model.selectedConfigName == env.config.lastPathComponent)
+        #expect(model.lifecycle.phase == .connecting && !model.canChangeMachineTarget)
+        TestController.reply(.http(200, Data("{}".utf8)), to: "GET /configs")
+        TestController.releaseHeldRequest(status: 200, data: Data("{}".utf8))
+        await switching.value
+        #expect(model.isSelectedRoutingConfig(latest) && model.activeConfigURL == model.canonicalProviderPath(latest))
+        #expect(model.defaults.string(forKey: model.selectedConfigKey) == latest.lastPathComponent)
+        #expect(model.lifecycle.pendingSelection == nil && !model.isCoreActionProcessing)
+        try await model.deleteConfirmedConfig(named: latest.lastPathComponent)
+        #expect(!FileManager.default.fileExists(atPath: latest.path))
+        #expect(model.isSelectedRoutingConfig(first) && model.activeConfigURL == model.canonicalProviderPath(first))
+    }
+
+    @Test func failedHandoverProtectsRunningFileAndClearsStoppedSession() async throws {
+        let core = RuntimeTestCore()
+        let env = try environment(core: core)
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        model.defaults.set(env.config.path, forKey: model.lastSuccessfulConfigPathKey)
+        model.rememberAppliedProviderConfig(url: env.config, data: try Data(contentsOf: env.config))
+        await #expect(throws: NSError.self) { try await model.deleteConfirmedConfig(named: env.config.lastPathComponent) }
+        let next = env.config.deletingLastPathComponent().appendingPathComponent("next.yaml")
+        try Data("rules: ['MATCH,DIRECT']\n".utf8).write(to: next)
+        model.reloadConfigFileList()
+        #expect(model.configService.selectedConfig?.path == env.config.path)
+        model.lastCoreFailureAlertKey = "core-restart-failed"
+        model.lastCoreFailureAlertAt = Date()
+        await #expect(throws: QuickRuleError.self) { try await model.deleteConfirmedConfig(named: env.config.lastPathComponent) }
+        #expect(FileManager.default.fileExists(atPath: env.config.path))
+        #expect(model.isSelectedRoutingConfig(env.config))
+        #expect(model.selectedConfigName == env.config.lastPathComponent)
+        #expect(model.appliedProviderConfig == nil && !model.isRuntimeRunning && !model.isCoreActionProcessing)
+        #expect(model.apiStatus == .failed && model.runtimeVisualStatus == .failed)
+        #expect(model.primaryCoreActionLabel == model.tr("app.primary.start"))
+        #expect(model.acquisition.mediumFrequencyTask == nil && model.acquisition.lowFrequencyTask == nil)
+    }
+
+    @Test func controllerReadinessRequiresMatchingProcessAndReadableConfigs() async throws {
+        let core = RuntimeTestCore()
+        let env = try environment(core: core)
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let client = try model.clientOrThrow()
+        TestController.reply(.offline, to: "GET /configs")
+        await #expect(throws: (any Error).self) {
+            try await CoreLifecycleCoordinator.waitForController(client, process: core, expected: core.status, timeout: .zero)
+        }
+        TestController.reply(.http(401, Data(#"{"message":"unauthorized"}"#.utf8)), to: "GET /configs")
+        let started = ContinuousClock.now
+        await #expect(throws: APIError.self) {
+            try await CoreLifecycleCoordinator.waitForController(client, process: core, expected: core.status, timeout: .seconds(5))
+        }
+        #expect(ContinuousClock.now - started < .seconds(2))
+        TestController.reply(.http(200, Data("{}".utf8)), to: "GET /configs")
+        try await CoreLifecycleCoordinator.waitForController(client, process: core, expected: core.status, timeout: .zero)
+        let beforeStop = TestController.calls
+        core.stopImmediately()
+        await #expect(throws: URLError.self) {
+            try await CoreLifecycleCoordinator.waitForController(client, process: core, expected: .running(pid: 42), timeout: .zero)
+        }
+        #expect(TestController.calls == beforeStop && !model.isRuntimeRunning)
+    }
+
+    @Test func pauseResumeCancelsStaleRefreshAndResumesLiveUpdates() async {
+        let vm = ConnectionsViewModel()
+        vm.filterText = "example"
+        let old = [connection("old-1", host: "old.example"), connection("old-2", host: "old.example")]
+        let live = [connection("live-1", host: "live.example")]
+        vm.togglePause(currentConnections: old)
+        let staleTask = vm.updateVisibleConnections(from: old) { $0.metadata?.host ?? "" }
+        // Immediately resume before stale paused refresh completes.
+        vm.togglePause(currentConnections: live)
+        await staleTask.value
+        await vm.updateVisibleConnections(from: live) { $0.metadata?.host ?? "" }.value
+        #expect(vm.visibleConnections.map(\.id) == ["live-1"])
+        #expect(vm.filteredActiveIDs == ["live-1"])
+    }
+
+    @Test func controllerValidationHandlesIPv6BracketsSchemeStrippingAndYAMLSecrets() throws {
+        let env = try NativeRuleTestEnvironment()
+        defer { env.model.cancelOwnedTasks(); env.clean() }
+        let model = env.model
+        let yamlIPv6 = "\u{FEFF}external-controller: \"[::]:9090\"\nsecret: first\nsecret: \"  quoted\\\"secret  \"\n"
+        let launchIPv6 = model.applyExternalControllerFromSelectedConfigFile(
+            configPath: env.config.path, data: Data(yamlIPv6.utf8))
+        #expect(launchIPv6 == "[::]:9090")
+        #expect(model.controller == "[::1]:9090")
+        #expect(model.controllerSecret == "  quoted\"secret  ")
+
+        let yamlLoopbackIPv6 = "external-controller: \"http://[::1]:9091\"\nsecret: 123456\n"
+        let launchLoopback = model.applyExternalControllerFromSelectedConfigFile(
+            configPath: env.config.path, data: Data(yamlLoopbackIPv6.utf8))
+        #expect(launchLoopback == "[::1]:9091")
+        #expect(model.controller == "[::1]:9091")
+        #expect(model.controllerSecret == "123456")
+        #expect(!model.errorLogs.contains { $0.message.contains("not loopback") && $0.message.contains("::1") })
+    }
+
+    @Test func webDAVValidatesInactiveConfigurationsBeforeWritingAnyFile() async throws {
+        let core = RuntimeTestCore()
+        let env = try environment(core: core)
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let dir = try #require(model.configService.configDirectory)
+        let backup = WebDAVBackup(schemaVersion: 1, createdAt: Date(), appVersion: "1", hostName: "fixture", files: [
+            .init(name: "domains.yaml", content: Data("payload: [example.com]".utf8), localSections: []),
+            .init(name: "first.yaml", content: Data("mode: direct".utf8), localSections: []),
+            .init(name: "second.yaml", content: Data("rules: [invalid-candidate]".utf8), localSections: [])
+        ])
+        let plan = try await WebDAVBackupStore().preview(backup, directory: dir)
+        await #expect(throws: QuickRuleError.self) { try await model.restoreWebDAVBackup(plan) }
+        #expect(core.validations.withLock { $0.count } == 2)
+        #expect(plan.files.allSatisfy { !FileManager.default.fileExists(atPath: $0.url.path) })
+        #expect(TestController.calls.isEmpty && !model.isQuickRuleSaving)
     }
 }

@@ -122,7 +122,7 @@ struct MemoryFootprintTests {
     }
 
     @Test func commandsPublishOnlyChangesThatAffectMenus() async throws {
-        let environment = try NativeRuleTestEnvironment()
+        let environment = try NativeRuleTestEnvironment(coreOverride: DiagnosticsTestCore())
         defer { environment.clean() }
         let model = environment.model
         let state = AppCommandsState(session: model)
@@ -143,7 +143,6 @@ struct MemoryFootprintTests {
 
         model.uiLanguage = .en
         model.isTunEnabled = true
-        model.statusText = "Running"
         await self.drainCommandUpdates()
         #expect(updates.count == 2)
         #expect(state.snapshot.language == .en)
@@ -151,7 +150,6 @@ struct MemoryFootprintTests {
         #expect(state.snapshot.isTunToggleEnabled)
         #expect(state.snapshot.primaryCoreActionLabel == model.tr("app.primary.restart"))
 
-        model.statusText = "running"
         model.isTunEnabled = true
         await self.drainCommandUpdates()
         #expect(updates.count == 2)
@@ -177,6 +175,7 @@ struct MemoryFootprintTests {
         #expect(!state.snapshot.isStopEnabled)
 
         model.remoteMachineStore.selectTarget(.local)
+        model.apiStatus = .unknown
         await self.drainCommandUpdates()
         #expect(updates.count == 5)
         #expect(!state.snapshot.isModeSwitchEnabled)

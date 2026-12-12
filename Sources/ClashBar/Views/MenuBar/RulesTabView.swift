@@ -58,10 +58,10 @@ struct RulesTabView: TranslatingView {
         .onAppear {
             self.viewModel.groupByPolicy = self.storedGroupByPolicy
             if !self.appViewModel.ruleNavigationIDs.isEmpty { self.resetNavigationFilters() }
-            self.appViewModel.refreshNativeRuleDocument()
+            self.appViewModel.scheduleNativeSnapshot()
             self.refreshData()
         }
-        .onChange(of: self.appViewModel.selectedConfigName) { _ in self.appViewModel.refreshNativeRuleDocument() }
+        .onChange(of: self.appViewModel.selectedConfigName) { _ in self.appViewModel.scheduleNativeSnapshot() }
         .onChange(of: self.viewModel.customOnly) { _ in self.groupExpansion.resetFilterOverrides(); self.refreshData() }
         .onChange(of: self.appViewModel.nativeRulesPresentationCache?.key) { _ in self.refreshData() }
         .onChange(of: self.proxyStore.ruleProviders) { _ in self.refreshData() }
@@ -357,7 +357,7 @@ struct RulesTabView: TranslatingView {
             toneOverride: nativeInfo,
             isLoading: self.proxyStore.isRuleProvidersRefreshing)
         {
-            self.appViewModel.refreshNativeRuleDocument()
+            self.appViewModel.scheduleNativeSnapshot()
             if self.appViewModel.isRuntimeRunning { await self.appViewModel.refreshProvidersAndRules() }
         }
         .help(self.tr("ui.rules.refresh_help"))

@@ -170,9 +170,9 @@ struct ApplicationRuleViewModelTests {
         let environment = try NativeRuleTestEnvironment()
         defer { environment.clean() }
         let model = environment.model
-        model.isQuickRuleSaving = true
+        model.lifecycle.writer = .rules
         #expect(!model.canEditApplicationRules)
-        model.isQuickRuleSaving = false
+        model.lifecycle.writer = nil
         model.isOpeningApplicationRules = true
         #expect(!model.canEditApplicationRules)
         model.isOpeningApplicationRules = false

@@ -30,7 +30,7 @@ extension SystemTabView {
             .menuRowPadding(vertical: Layout.space4)
         }
         .appSectionCard()
-        .onChange(of: fields) { _ in self.appViewModel.scheduleProxyPortsAutoSaveIfNeeded() }
+        .disabled(!self.appViewModel.canEditControllerSettings)
     }
 
     private func portField(_ kind: ProxyPortKind) -> (titleKey: String, symbol: String, raw: Binding<String>) {
@@ -47,8 +47,14 @@ extension SystemTabView {
         let field = self.portField(kind)
         let title = self.tr(field.titleKey)
         let prompt = ports.placeholder(for: kind, language: self.language)
-        let text = Binding(get: { ProxyPortsPresentation.displayText(field.raw.wrappedValue) },
-                           set: { field.raw.wrappedValue = ProxyPortsPresentation.storedText($0) })
+        let session = self.appViewModel.controllerSessionID
+        let text = Binding(get: { ProxyPortsPresentation.displayText(field.raw.wrappedValue) }, set: { value in
+            guard self.appViewModel.isCurrentControllerSession(session), self.appViewModel.canEditControllerSettings else { return }
+            let stored = ProxyPortsPresentation.storedText(value)
+            guard stored != field.raw.wrappedValue else { return }
+            field.raw.wrappedValue = stored
+            self.appViewModel.scheduleProxyPortsAutoSaveIfNeeded()
+        })
         let mixedTint = ports.mixedPort != nil ? self.nativePositive : self.nativeSecondaryLabel
 
         return HStack(spacing: Layout.space8) {
@@ -73,7 +79,12 @@ extension SystemTabView {
                 .multilineTextAlignment(.trailing)
                 .frame(width: self.settingsPortFieldWidth)
                 .focused(self.$focusedPort, equals: kind)
-                .onSubmit { Task { await self.appViewModel.applyProxyPorts(autoSaved: true) } }
+                .onSubmit {
+                    Task {
+                        guard self.appViewModel.isCurrentControllerSession(session) else { return }
+                        await self.appViewModel.applyProxyPorts(autoSaved: true)
+                    }
+                }
         }
         .padding(.vertical, Layout.space4)
     }

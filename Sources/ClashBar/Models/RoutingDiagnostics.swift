@@ -56,8 +56,12 @@ struct ProxyHealthcheckSettings: Equatable {
 
     static func read(data: Data) -> [String: Self] {
         guard let text = String(data: data, encoding: .utf8),
-              let root = try? Yams.load(yaml: text) as? [String: Any],
-              let groups = root["proxy-groups"] as? [[String: Any]] else { return [:] }
+              let root = try? Yams.load(yaml: text) as? [String: Any] else { return [:] }
+        return read(root: root)
+    }
+
+    static func read(root: [String: Any]) -> [String: Self] {
+        guard let groups = root["proxy-groups"] as? [[String: Any]] else { return [:] }
         var result: [String: Self] = [:]
         for group in groups {
             guard let name = group["name"] as? String else { continue }

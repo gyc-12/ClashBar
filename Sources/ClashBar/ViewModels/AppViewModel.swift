@@ -4,7 +4,7 @@ import SwiftUI
 
 @MainActor
 final class AppViewModel: ObservableObject {
-    @Published var statusText: String = "Stopped" {
+    @Published var lifecycle = CoreLifecycleCoordinator() {
         didSet { self.refreshMenuBarDisplaySnapshotIfNeeded() }
     }
 
@@ -20,16 +20,20 @@ final class AppViewModel: ObservableObject {
 
     let trafficStore = TrafficStore()
     let trafficStatisticsCollector: TrafficStatisticsCollector
+    let acquisition = DataAcquisitionCoordinator()
     @Published var trafficStatisticsEnabled: Bool {
         didSet {
             guard self.trafficStatisticsEnabled != oldValue else { return }
             self.defaults.set(self.trafficStatisticsEnabled, forKey: Self.trafficStatisticsEnabledKey)
-            if !self.trafficStatisticsEnabled { self.trafficStatisticsCollector.reset() }
+            if !self.trafficStatisticsEnabled {
+                self.acquisition.invalidateFrames(collector: self.trafficStatisticsCollector)
+                self.trafficStatisticsCollector.pause(targetID: currentTrafficStatsTargetID)
+            }
             self.updateDataAcquisitionPolicy()
         }
     }
     @Published var showsTrafficStatistics = false
-    var isConfiguringConnectionTarget = false
+    @Published var isConfiguringConnectionTarget = false
     var runtimeFindProcessMode: String?
 
     var currentTrafficStatsTargetID: String {
@@ -92,6 +96,10 @@ final class AppViewModel: ObservableObject {
     @Published var quickRuleEditorContext: QuickRuleEditorContext?
     @Published var applicationRuleEditorContext: ApplicationRuleEditorContext?
     @Published var isOpeningApplicationRules = false
+    let nativeSnapshotCache = NativeConfigSnapshotCache()
+    var nativeSnapshotTask: Task<Void, Never>?
+    var presentedSnapshotID: UUID?
+    var presentedSnapshotURL: URL?
     @Published var nativeProxyProviderDocument: NativeProxyProviderDocument?
     @Published var nativeProxyProviderError: String?
     @Published var nativeProxyProviderNotice: String?
@@ -131,7 +139,10 @@ final class AppViewModel: ObservableObject {
     @Published var nativeRuleSavingIndex: Int?
     @Published var nativeRuleSaveNotice: String?
     var lastRuleSaveApplied = false
-    @Published var isQuickRuleSaving = false
+    var isQuickRuleSaving: Bool { lifecycle.writer != nil }
+    var canBeginNativeWrite: Bool {
+        !isRemoteTarget && canChangeMachineTarget && !modeSwitchInFlight && providerUpdating.isEmpty
+    }
     @Published var isReadingBrowser = false
     var browserSourceBundleID: String?
 
@@ -258,7 +269,10 @@ final class AppViewModel: ObservableObject {
         set { self.logsStore.startupErrorMessage = newValue }
     }
 
-    @Published var coreActionState: CoreActionState = .idle
+    var coreActionState: CoreActionState {
+        get { lifecycle.action }
+        set { lifecycle.action = newValue }
+    }
     @Published var coreUpgradeState: CoreUpgradeState = .idle
     @Published var geoUpdateState: GeoUpdateState = .idle
     var providerRefreshStatus: ProviderRefreshStatus {
@@ -326,19 +340,22 @@ final class AppViewModel: ObservableObject {
     @Published var settingsSavedMessage: String?
     var lastSyncedEditableSettings: EditableSettingsSnapshot?
     var preserveLocalSettingsOnNextSync = false
-    var pendingConfigSwitchOverlaySettings: EditableSettingsSnapshot?
     var pendingAppLaunchOverlaySettings: EditableSettingsSnapshot?
     var suppressSettingsPersistence = false
 
+    var statusText: String {
+        switch runtimeVisualStatus {
+        case .starting: "Starting"
+        case .failed: "Failed"
+        case .stopped: "Stopped"
+        case .runningHealthy, .runningDegraded: "Running"
+        }
+    }
+
     var runtimeVisualStatus: RuntimeVisualStatus {
-        let normalized = self.statusText.lowercased()
-        if normalized == "starting" {
-            return .starting
-        }
-        if normalized == "failed" {
-            return .failed
-        }
-        guard self.processManager.isRunning || normalized == "running" else { return .stopped }
+        if lifecycle.phase == .connecting { return .starting }
+        if lifecycle.phase == .failed { return .failed }
+        guard self.isRuntimeRunning else { return .stopped }
         switch self.apiStatus {
         case .healthy: return .runningHealthy
         case .failed: return .failed
@@ -354,7 +371,8 @@ final class AppViewModel: ObservableObject {
     }
 
     var isRuntimeRunning: Bool {
-        self.processManager.isRunning || self.statusText.caseInsensitiveCompare("running") == .orderedSame
+        lifecycle.running(localProcess: processManager.isRunning, remote: isRemoteTarget,
+                          health: apiStatus, hasConfig: lastSyncedEditableSettings != nil)
     }
 
     var menuBarSymbolName: String {
@@ -427,7 +445,7 @@ final class AppViewModel: ObservableObject {
     }
 
     var isTunToggleEnabled: Bool {
-        (self.isRemoteTarget || self.isRuntimeRunning) && !self.isCoreActionProcessing && !self.isTunSyncing
+        self.isRuntimeRunning && !self.isCoreActionProcessing && !self.isTunSyncing
     }
 
     var autoStartCoreEnabled: Bool {
@@ -436,7 +454,7 @@ final class AppViewModel: ObservableObject {
     }
 
     var isCoreActionProcessing: Bool {
-        self.coreActionState != .idle || self.isQuickRuleSaving
+        self.lifecycle.isBusy
     }
 
     var primaryCoreActionLabel: String {
@@ -459,7 +477,7 @@ final class AppViewModel: ObservableObject {
 
     let processManager: any MihomoControlling
     let configService: ConfigService
-    let systemProxyService: SystemProxyService
+    let systemProxyService: any SystemProxyServicing
     let tunPermissionService: TunPermissionService
     let launchAtLoginService: AppLaunchService
     let workingDirectoryManager: WorkingDirectoryManager
@@ -467,23 +485,22 @@ final class AppViewModel: ObservableObject {
     let ssidMonitorService: SSIDMonitorService
     let remoteMachineStore: RemoteMachineStore
     let proxyGroupIconCache: ProxyGroupIconCache
+    var managedProxyTarget: ManagedProxyTarget?
+    var localCoreExitGeneration = 0
+    var localSettingsBeforeRemoteSwitch: EditableSettingsSnapshot?
+    let controllerSession = ControllerSessionCoordinator()
+    var controllerSessionID: UUID { controllerSession.id }
+    let controllerURLSession: URLSession?
     var apiClient: MihomoAPIService?
 
-    var mediumFrequencyTask: Task<Void, Never>?
-    var lowFrequencyTask: Task<Void, Never>?
     let streamCoordinator = StreamCoordinator()
-    var proxyPortsAutoSaveTask: Task<Void, Never>?
-    var settingsFeedbackClearTask: Task<Void, Never>?
-    var providerRefreshTask: Task<Void, Never>?
     var networkAutoStopTask: Task<Void, Never>?
     var networkAutoStartTask: Task<Void, Never>?
-    var deferredEditableSettingsOverlayTask: Task<Void, Never>?
     var coreUpgradeFeedbackClearTask: Task<Void, Never>?
     var geoUpdateFeedbackClearTask: Task<Void, Never>?
     var configDirectoryMonitor: ConfigDirectoryMonitor?
     var trafficDecodeTask: Task<Void, Never>?
     var mihomoLogFlushTask: Task<Void, Never>?
-    var startupRefreshTask: Task<Void, Never>?
     var autoStartTask: Task<Void, Never>?
     var configDirectoryDebounceTask: Task<Void, Never>?
     var providerRefreshGeneration: Int = 0
@@ -499,6 +516,7 @@ final class AppViewModel: ObservableObject {
     var didStart = false
     var activatedTabRefreshGeneration: Int = 0
     var configFileSignatureSnapshot: [String: String] = [:]
+    var configDirectoryMutationGeneration: UInt64 = 0
     var pendingConfigChangeRestart = false
     var isLatestAppReleaseCheckInFlight = false
 
@@ -578,8 +596,6 @@ final class AppViewModel: ObservableObject {
     }
 
     let defaultHealthcheckTimeoutMilliseconds = 5000
-    var mediumFrequencyIntervalNanoseconds: UInt64 = 4_000_000_000
-    var lowFrequencyIntervalNanoseconds: UInt64 = 20_000_000_000
     var currentConnectionsStreamIntervalMilliseconds: Int?
     var currentLogsStreamLevel: String?
     var clashbarLogFileURL: URL?
@@ -609,7 +625,8 @@ final class AppViewModel: ObservableObject {
     let bundlesMihomoCore: Bool
     var didPresentInitialNoCoreSetupGuide = false
 
-    init(dependencies: AppDependencies, defaults: UserDefaults = .standard) {
+    init(dependencies: AppDependencies, defaults: UserDefaults = .standard, controllerURLSession: URLSession? = nil) {
+        self.controllerURLSession = controllerURLSession
         self.defaults = defaults
         self.autoCloseConnectionsOnSwitch = defaults.object(forKey: Self.autoCloseConnectionsKey) as? Bool ?? true
         self.trafficStatisticsEnabled = defaults.object(forKey: Self.trafficStatisticsEnabledKey) as? Bool ?? true

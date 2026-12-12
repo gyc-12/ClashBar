@@ -1,4 +1,5 @@
 import Foundation
+import Yams
 
 struct WorkingDirectoryManager {
     let homeDirectory: URL
@@ -169,11 +170,12 @@ final class ConfigDirectoryManager {
             includingPropertiesForKeys: Array(keys),
             options: [.skipsHiddenFiles])) ?? []
 
-        return children.filter { fileURL in
-            let resolved = fileURL.resolvingSymlinksInPath()
-            let isRegularFile = (try? resolved.resourceValues(forKeys: keys).isRegularFile) ?? false
+        // Directory enumeration can expand /var to /private/var. Keep the same URL base as selectConfig.
+        return children.compactMap { fileURL -> URL? in
             let fileExtension = fileURL.pathExtension.lowercased()
-            return isRegularFile && (fileExtension == "yaml" || fileExtension == "yml")
+            guard fileExtension == "yaml" || fileExtension == "yml",
+                  (try? fileURL.resolvingSymlinksInPath().resourceValues(forKeys: keys).isRegularFile) == true else { return nil }
+            return directory.appendingPathComponent(fileURL.lastPathComponent, isDirectory: false)
         }.sorted {
             $0.lastPathComponent < $1.lastPathComponent
         }
@@ -182,28 +184,15 @@ final class ConfigDirectoryManager {
 
 struct ConfigImportService {
     private let maxRemoteConfigBytes = 5 * 1024 * 1024
+    private let downloadSession: URLSession?
+
+    init(downloadSession: URLSession? = nil) {
+        self.downloadSession = downloadSession
+    }
 
     @discardableResult
     func writeConfigData(_ data: Data, to targetURL: URL) throws -> Bool {
-        guard !data.isEmpty else {
-            throw NSError(
-                domain: "ClashBar.ConfigImport",
-                code: 422,
-                userInfo: [NSLocalizedDescriptionKey: "Remote config response is empty"])
-        }
-
-        guard self.validateClashConfigData(data) else {
-            let preview = String(data: data.prefix(200), encoding: .utf8) ?? "<binary data>"
-            let message = """
-            Remote config is not a valid Clash configuration (missing proxy keys). \
-            Content preview: \(preview)
-            """
-            throw NSError(
-                domain: "ClashBar.ConfigImport",
-                code: 422,
-                userInfo: [NSLocalizedDescriptionKey: message])
-        }
-
+        try Self.validateClashConfigData(data)
         if let existing = try? Data(contentsOf: targetURL), existing == data {
             return false
         }
@@ -212,16 +201,12 @@ struct ConfigImportService {
         return true
     }
 
-    private func validateClashConfigData(_ data: Data) -> Bool {
-        guard let text = String(data: data, encoding: .utf8) else {
-            return false
-        }
-
-        let hasProxies = text.contains("proxies:")
-        let hasProxyGroups = text.contains("proxy-groups:")
-        let hasProxyProviders = text.contains("proxy-providers:")
-
-        return hasProxies || hasProxyGroups || hasProxyProviders
+    static func validateClashConfigData(_ data: Data) throws {
+        guard let text = String(data: data, encoding: .utf8),
+              let root = try? Yams.load(yaml: text) as? [String: Any],
+              root["proxies"] is [[String: Any]] || root["proxy-groups"] is [[String: Any]]
+                || root["proxy-providers"] is [String: [String: Any]] || root["rules"] is [String]
+        else { throw QuickRuleError.invalidConfig }
     }
 
     func normalizedConfigFileName(_ fileName: String, fallback: String? = nil) -> String? {
@@ -262,10 +247,10 @@ struct ConfigImportService {
     }
 
     func downloadRemoteConfigData(from remoteURL: URL, userAgent: String? = nil) async throws -> Data {
-        let session = URLSessionFactory.makeEphemeralSession(options: .init(
+        let session = downloadSession ?? URLSessionFactory.makeEphemeralSession(options: .init(
             timeoutIntervalForRequest: 15,
             timeoutIntervalForResource: 30))
-        defer { session.finishTasksAndInvalidate() }
+        defer { if downloadSession == nil { session.finishTasksAndInvalidate() } }
 
         var request = URLRequest(url: remoteURL)
         if let userAgent {

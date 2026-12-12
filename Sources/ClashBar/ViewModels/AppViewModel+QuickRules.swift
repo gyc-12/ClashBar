@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 extension AppViewModel {
     var canEditQuickRules: Bool {
-        !self.isRemoteTarget && !self.isCoreActionProcessing && !self.isReadingBrowser
+        self.canBeginNativeWrite && !self.isReadingBrowser
             && self.configService.selectedConfig != nil
     }
 
@@ -71,8 +71,8 @@ extension AppViewModel {
         guard self.canEditQuickRules, self.isSelectedRoutingConfig(context.configURL),
             !self.isCoreSettingSyncing, !self.isTunSyncing
         else { throw QuickRuleError.contextChanged }
-        self.isQuickRuleSaving = true
-        defer { self.isQuickRuleSaving = false }
+        self.lifecycle.writer = .rules
+        defer { self.lifecycle.writer = nil }
         let service = self.quickRuleService
         let edit = try service.prepare(rule: rule, context: context, providerName: providerName)
         let document = try self.nativeRuleService.read(configURL: context.configURL, data: context.originalConfig)

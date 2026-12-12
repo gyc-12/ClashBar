@@ -46,31 +46,34 @@ extension AppViewModel {
     func patchConfigBody(
         _ body: [String: ConfigPatchValue],
         syncingKey: String,
-        successMessage: String,
-        syncSystemProxyPort: Bool = true) async -> Bool
+        successMessage: String) async -> Bool
     {
-        guard !self.isQuickRuleSaving else { return false }
+        guard self.canEditControllerSettings, !self.isQuickRuleSaving, !Task.isCancelled else { return false }
+        let session = self.controllerSessionID
         self.cancelProxyPortsAutoSave()
-        settingsFeedbackClearTask?.cancel()
-        settingsFeedbackClearTask = nil
+        controllerSession.settingsFeedbackClearTask?.cancel()
+        controllerSession.settingsFeedbackClearTask = nil
         settingsSyncingKey = syncingKey
         settingsErrorMessage = nil
         settingsSavedMessage = nil
         defer { settingsSyncingKey = nil }
-        let shouldSyncSystemProxyPort = syncSystemProxyPort && !self.isRemoteTarget && body.keys.contains { key in
+        let shouldSyncSystemProxyPort = !self.isRemoteTarget && body.keys.contains { key in
             key == "mixed-port" || key == "port" || key == "socks-port"
         }
-        let previousSystemProxyPorts =
-            await previousSystemProxyPortsForSyncIfNeeded(shouldSync: shouldSyncSystemProxyPort)
-
         let patchKeysDescription = body.keys.sorted().joined(separator: ", ")
         do {
-            ensureAPIClient()
+            self.ensureAPIClient()
+            let client = try self.clientOrThrow()
+            let previousSystemProxyPorts = await previousSystemProxyPortsForSyncIfNeeded(shouldSync: shouldSyncSystemProxyPort)
+            guard self.isCurrentControllerSession(session) else { return false }
             appendLog(level: "info", message: "PATCH /configs [\(patchKeysDescription)]")
-            try await self.clientOrThrow().requestNoResponse(.patchConfigs(body: body.mapValues(\.jsonValue)))
+            try await client.requestNoResponse(.patchConfigs(body: body.mapValues(\.jsonValue)))
+            guard self.isCurrentControllerSession(session) else { return false }
             appendLog(level: "info", message: "PATCH /configs succeeded [\(patchKeysDescription)]")
             await refreshFromAPI(includeSlowCalls: false)
+            guard self.isCurrentControllerSession(session) else { return false }
             await self.reconcileEditableSettingsWithRuntimeConfig()
+            guard self.isCurrentControllerSession(session) else { return false }
             settingsSavedMessage = successMessage
             self.scheduleSettingsFeedbackAutoClearIfNeeded(message: successMessage)
             await self.syncSystemProxyPortIfNeeded(
@@ -78,6 +81,7 @@ extension AppViewModel {
                 previousPorts: previousSystemProxyPorts)
             return true
         } catch {
+            guard self.isCurrentControllerSession(session) else { return false }
             appendLog(
                 level: "error",
                 message: "PATCH /configs failed [\(patchKeysDescription)]: \(error.localizedDescription)")
@@ -89,7 +93,9 @@ extension AppViewModel {
             }
             settingsSavedMessage = nil
             await refreshFromAPI(includeSlowCalls: false)
+            guard self.isCurrentControllerSession(session) else { return false }
             await self.reconcileEditableSettingsWithRuntimeConfig()
+            guard self.isCurrentControllerSession(session) else { return false }
             return false
         }
     }
@@ -99,17 +105,16 @@ extension AppViewModel {
     }
 
     func scheduleDeferredEditableSettingsOverlaySync() {
-        self.deferredEditableSettingsOverlayTask?.cancel()
-        self.deferredEditableSettingsOverlayTask = Task { [weak self] in
+        self.controllerSession.deferredEditableSettingsOverlayTask?.cancel()
+        let session = self.controllerSessionID
+        self.controllerSession.deferredEditableSettingsOverlayTask = Task { [weak self] in
             guard let self else { return }
 
             for _ in 0..<120 {
-                if Task.isCancelled {
-                    return
-                }
-                guard self.isRuntimeRunning else { return }
+                guard self.isCurrentControllerSession(session), self.isRuntimeRunning else { return }
                 if await self.applyDeferredEditableSettingsOverlayIfPossible() {
-                    self.deferredEditableSettingsOverlayTask = nil
+                    guard self.isCurrentControllerSession(session) else { return }
+                    self.controllerSession.deferredEditableSettingsOverlayTask = nil
                     return
                 }
 
@@ -120,18 +125,20 @@ extension AppViewModel {
                 }
             }
 
-            self.deferredEditableSettingsOverlayTask = nil
+            self.controllerSession.deferredEditableSettingsOverlayTask = nil
         }
     }
 
     func applyDeferredEditableSettingsOverlayIfPossible() async -> Bool {
+        let session = self.controllerSessionID
         guard let deferred = self.deferredEditableSettingsOverlay else { return true }
-        guard await self.isCoreAPIReachableForOverlaySync() else { return false }
+        guard await self.isCoreAPIReachableForOverlaySync(), self.isCurrentControllerSession(session) else { return false }
 
         let applied = await self.applyEditableSettingsOverlay(
             deferred.snapshot,
             syncingKey: deferred.syncingKey,
             successMessage: "")
+        guard self.isCurrentControllerSession(session) else { return false }
         if applied {
             self.deferredEditableSettingsOverlay = nil
         }
@@ -151,8 +158,8 @@ extension AppViewModel {
     func scheduleSettingsFeedbackAutoClearIfNeeded(message: String) {
         guard message.trimmedNonEmpty != nil else { return }
 
-        settingsFeedbackClearTask?.cancel()
-        settingsFeedbackClearTask = Task { [weak self] in
+        controllerSession.settingsFeedbackClearTask?.cancel()
+        controllerSession.settingsFeedbackClearTask = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: 2_000_000_000)
             } catch {
@@ -187,11 +194,14 @@ extension AppViewModel {
     }
 
     private func syncSystemProxyPortIfNeeded(shouldSync: Bool, previousPorts: SystemProxyPorts?) async {
-        guard shouldSync, isSystemProxyEnabled else { return }
-
+        guard shouldSync, isSystemProxyEnabled, let managed = self.managedProxyTarget, managed.isLocal else { return }
+        let session = self.controllerSessionID
         do {
             let target = try await resolveSystemProxyTargetFromRuntimeConfig()
-            try await applySystemProxy(enabled: true, host: target.host, ports: target.ports)
+            guard try await self.isSystemProxyConfigured(host: managed.host, ports: managed.ports),
+                  self.isCurrentControllerSession(session), self.managedProxyTarget == managed,
+                  self.processManager.isRunning else { return }
+            try await enableManagedSystemProxy(host: target.host, ports: target.ports)
             try await self.applyCurrentSystemProxyExceptionsIfNeeded()
             systemProxyActiveDisplay = buildSystemProxyDisplayString(host: target.host, ports: target.ports)
             appendLog(level: "info", message: tr("log.system_proxy.port_synced", target.ports.primaryPort ?? 0))

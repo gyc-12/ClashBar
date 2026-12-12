@@ -31,81 +31,41 @@ extension AppViewModel {
         AppResourceBundleLocator.bundledConfigTemplateURL(fileManager: fileManager)
     }
 
-    func selectConfig() async {
-        guard !self.isQuickRuleSaving else { return }
-        let previousSelectedURL = configService.selectedConfig
-        let previousSelectedPath = configService.selectedConfig?.path
-        guard configService.chooseConfigDirectory() != nil else { return }
-
-        let nextSelectedURL = configService.selectedConfig
-        let previousCanonicalPath = previousSelectedURL?.standardizedFileURL.resolvingSymlinksInPath().path
-        let nextCanonicalPath = nextSelectedURL?.standardizedFileURL.resolvingSymlinksInPath().path
-
-        if processManager.isRunning,
-           let nextSelectedURL,
-           previousCanonicalPath != nextCanonicalPath
-        {
-            let validationFailure = await self.configValidationFailureDetails(configPath: nextSelectedURL.path)
-            let currentCanonicalPath = self.configService.selectedConfig?.standardizedFileURL
-                .resolvingSymlinksInPath().path
-            guard currentCanonicalPath == nextCanonicalPath else { return }
-            if let validationFailure {
-                self.handleConfigValidationFailure(configPath: nextSelectedURL.path, details: validationFailure)
-                if let previousSelectedURL {
-                    configService.selectConfig(previousSelectedURL)
-                }
-                _ = self.syncSelectedConfigSelection(configService.selectedConfig)
-                syncConfigDisplayState()
-                return
-            }
-        }
-
-        let nextSelectedPath = self.syncSelectedConfigSelection(configService.selectedConfig)
-        syncConfigDisplayState()
-
-        appendLog(level: "info", message: tr("log.config.loaded_count", configService.availableConfigs.count))
-        await restartCoreIfNeededForConfigSwitch(previousPath: previousSelectedPath, nextPath: nextSelectedPath)
-    }
-
     func selectConfigFile(named fileName: String) async {
-        guard !self.isQuickRuleSaving else { return }
-        let previousSelectedURL = configService.selectedConfig
-        let previousSelectedPath = configService.selectedConfig?.path
-        guard let matched = configService.availableConfigs.first(where: { $0.lastPathComponent == fileName }) else {
+        guard !isRemoteTarget, !isQuickRuleSaving else { return }
+        guard let candidate = configService.availableConfigs.first(where: { $0.lastPathComponent == fileName }) else {
             appendLog(level: "error", message: tr("log.config.not_found", fileName))
             return
         }
-
-        let previousCanonicalPath = previousSelectedURL?.standardizedFileURL.resolvingSymlinksInPath().path
-        let targetCanonicalPath = matched.standardizedFileURL.resolvingSymlinksInPath().path
-
-        if processManager.isRunning,
-           previousCanonicalPath != targetCanonicalPath
-        {
-            let validationFailure = await self.configValidationFailureDetails(configPath: matched.path)
-            let currentCanonicalPath = self.configService.selectedConfig?.standardizedFileURL
-                .resolvingSymlinksInPath().path
-            guard currentCanonicalPath == previousCanonicalPath else { return }
-            if let validationFailure {
-                self.handleConfigValidationFailure(configPath: matched.path, details: validationFailure)
-                if let previousSelectedURL {
-                    configService.selectConfig(previousSelectedURL)
-                }
-                _ = self.syncSelectedConfigSelection(configService.selectedConfig)
-                syncConfigDisplayState()
-                return
-            }
-        }
-
-        guard !self.isQuickRuleSaving else { return }
-        configService.selectConfig(matched)
-        let nextSelectedPath = self.syncSelectedConfigSelection(matched)
-        syncConfigDisplayState()
-        appendLog(level: "info", message: tr("log.config.selected", fileName))
-        await restartCoreIfNeededForConfigSwitch(previousPath: previousSelectedPath, nextPath: nextSelectedPath)
+        lifecycle.pendingSelection = candidate
+        if coreActionState == .idle { await applyPendingSelection() }
     }
 
-    func importLocalConfigFile() {
+    func applyPendingSelection() async {
+        guard coreActionState == .idle, let candidate = lifecycle.pendingSelection else { return }
+        lifecycle.pendingSelection = nil
+        guard canChangeMachineTarget, !isRemoteTarget, configService.availableConfigs.contains(candidate),
+              FileManager.default.fileExists(atPath: candidate.path),
+              candidate.resolvingSymlinksInPath().deletingLastPathComponent() == configService.configDirectory?.resolvingSymlinksInPath()
+        else {
+            appendLog(level: "error", message: tr("log.config.context_changed"))
+            return
+        }
+        if processManager.isRunning, activeConfigURL != canonicalProviderPath(candidate) {
+            await restartCore(trigger: .configSwitch, selecting: candidate)
+        } else {
+            commitSelection(candidate)
+        }
+    }
+
+    func commitSelection(_ url: URL) {
+        configService.selectConfig(url)
+        _ = syncSelectedConfigSelection(configService.selectedConfig)
+        syncConfigDisplayState()
+        appendLog(level: "info", message: tr("log.config.selected", selectedConfigName))
+    }
+
+    func importLocalConfigFile() async {
         guard let configDirectory = ensureConfigDirectoryAvailable() else { return }
 
         self.prepareModalWindowPresentation()
@@ -141,19 +101,17 @@ extension AppViewModel {
         }
 
         do {
-            let data = try Data(contentsOf: sourceURL)
-            try writeConfigData(data, to: targetURL)
+            _ = try await self.replaceNativeConfig(at: targetURL) {
+                try await Task.detached(priority: .utility) { try Data(contentsOf: sourceURL) }.value
+            }
 
             self.removeRemoteConfigSubscription(for: fileName)
             appendLog(level: "info", message: tr("log.config.import_local.success", fileName))
 
-            if isOverwrite, self.shouldAutoReloadCurrentConfig(updatedFileNames: [fileName]) {
-                Task { [weak self] in await self?.reloadConfig() }
-            }
         } catch {
             appendLog(
                 level: "error",
-                message: tr("log.config.import_local.failed", fileName, error.localizedDescription))
+                message: tr("log.config.import_local.failed", fileName, self.configErrorText(error)))
         }
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import ProxyHelperShared
 import Security
+import os
 
 enum SystemProxyHelperFailureReason: String, Equatable, Sendable {
     case helperNotRegistered
@@ -87,29 +88,44 @@ private final class ContinuationBox<Value: Sendable>: @unchecked Sendable {
     }
 }
 
-struct SystemProxyService {
+struct ManagedProxyTarget: Equatable, Sendable {
+    let host: String
+    let ports: SystemProxyPorts
+    let isLocal: Bool
+}
+
+protocol SystemProxyServicing: Sendable {
+    func enable(host: String, ports: SystemProxyPorts, onlyIfDisabled: Bool) async throws -> Bool
+    func clearIfMatching(_ target: ManagedProxyTarget) async throws -> Bool
+    func clearBlocking(_ target: ManagedProxyTarget, timeout: TimeInterval) -> Bool
+    func readExceptionsList() async throws -> [String]
+    func setExceptionsList(_ exceptions: [String]) async throws
+    func readHelperHealthSnapshot() async -> SystemProxyHelperHealthSnapshot
+    func isConfigured(host: String, ports: SystemProxyPorts) async throws -> Bool
+}
+
+struct SystemProxyService: SystemProxyServicing {
     private let helperResponseTimeoutNanoseconds: UInt64 = 4_000_000_000
     private let helperLaunchRetryDelayNanoseconds: UInt64 = 250_000_000
     private let helperLaunchRetryAttempts = 4
 
-    func apply(enabled: Bool, host: String, ports: SystemProxyPorts) async throws {
+    func enable(host: String, ports: SystemProxyPorts, onlyIfDisabled: Bool) async throws -> Bool {
         try self.validateHost(host)
-        try await self.ensureHelperReadyForUse(installIfNeeded: true)
+        let resolved = try self.validateAndResolvePorts(ports, requiresEnabledPort: true)
+        try await self.ensureHelperReadyForUse(installIfNeeded: !onlyIfDisabled)
+        return try await self.invokeBooleanQuery { helper, completion in
+            helper.setSystemProxy(host: host, httpPort: resolved.httpPort, httpsPort: resolved.httpsPort,
+                                  socksPort: resolved.socksPort, onlyIfDisabled: onlyIfDisabled, completion: completion)
+        }
+    }
 
-        if enabled {
-            let resolvedPorts = try self.validateAndResolvePorts(ports, requiresEnabledPort: true)
-            try await self.invokeMutation { helper, completion in
-                helper.setSystemProxy(
-                    host: host,
-                    httpPort: resolvedPorts.httpPort,
-                    httpsPort: resolvedPorts.httpsPort,
-                    socksPort: resolvedPorts.socksPort,
-                    completion: completion)
-            }
-        } else {
-            try await self.invokeMutation { helper, completion in
-                helper.clearSystemProxy(completion: completion)
-            }
+    func clearIfMatching(_ target: ManagedProxyTarget) async throws -> Bool {
+        try self.validateHost(target.host)
+        let ports = try self.validateAndResolvePorts(target.ports, requiresEnabledPort: true)
+        try await self.ensureHelperReadyForUse(installIfNeeded: false)
+        return try await self.invokeBooleanQuery { helper, completion in
+            helper.clearSystemProxyIfMatching(host: target.host, httpPort: ports.httpPort,
+                httpsPort: ports.httpsPort, socksPort: ports.socksPort, completion: completion)
         }
     }
 
@@ -525,27 +541,21 @@ struct SystemProxyService {
         }
     }
 
-    func clearBlocking(timeout: TimeInterval = 2.0) {
+    func clearBlocking(_ target: ManagedProxyTarget, timeout: TimeInterval) -> Bool {
+        guard target.isLocal, ProxyHelperInstaller.installedHelperIsCurrent(),
+              let ports = try? self.validateAndResolvePorts(target.ports, requiresEnabledPort: true) else { return false }
         let semaphore = DispatchSemaphore(value: 0)
-
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            let connection = self.makeConnection()
-
-            guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in
-                semaphore.signal()
-            }) as? ProxyHelperProtocol else {
-                connection.invalidate()
-                semaphore.signal()
-                return
-            }
-
-            helper.clearSystemProxy { _, _ in
-                connection.invalidate()
-                semaphore.signal()
-            }
+        let cleared = OSAllocatedUnfairLock(initialState: false)
+        let connection = self.makeConnection()
+        defer { connection.invalidate() }
+        guard let helper = connection.remoteObjectProxyWithErrorHandler({ _ in semaphore.signal() })
+            as? ProxyHelperProtocol else { return false }
+        helper.clearSystemProxyIfMatching(host: target.host, httpPort: ports.httpPort,
+            httpsPort: ports.httpsPort, socksPort: ports.socksPort) { success, matched, _ in
+            cleared.withLock { $0 = success && matched }
+            semaphore.signal()
         }
-
-        _ = semaphore.wait(timeout: .now() + timeout)
+        return semaphore.wait(timeout: .now() + timeout) == .success && cleared.withLock { $0 }
     }
 
     private func makeConnection() -> NSXPCConnection {

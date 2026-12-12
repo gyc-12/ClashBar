@@ -39,7 +39,7 @@ extension AppViewModel {
         self.shouldResumeCoreAfterNetworkRecovery = false
     }
 
-    private func handleNetworkReachabilityStatus(_ status: NetworkReachabilityStatus) {
+    func handleNetworkReachabilityStatus(_ status: NetworkReachabilityStatus) {
         let previous = self.networkReachabilityStatus
         self.networkReachabilityStatus = status
 
@@ -65,13 +65,11 @@ extension AppViewModel {
             guard let self else { return }
             var didLog = false
 
-            self.cancelPolling()
-
             for _ in 0..<120 {
                 if Task.isCancelled {
                     return
                 }
-                guard self.networkReachabilityStatus == .offline else { return }
+                guard self.networkReachabilityStatus == .offline, !self.isRemoteTarget else { return }
                 guard self.isRuntimeRunning else { return }
 
                 self.shouldResumeCoreAfterNetworkRecovery = true
@@ -89,6 +87,7 @@ extension AppViewModel {
                     self.appendLog(
                         level: "warning", message: self.tr("log.network.offline_auto_stop"))
                 }
+                self.cancelPolling()
                 await self.stopCore(trigger: .networkLoss)
 
                 do {
@@ -114,7 +113,7 @@ extension AppViewModel {
                 if Task.isCancelled {
                     return
                 }
-                guard self.networkReachabilityStatus == .online else { return }
+                guard self.networkReachabilityStatus == .online, !self.isRemoteTarget else { return }
                 guard self.shouldResumeCoreAfterNetworkRecovery else { return }
 
                 if self.isCoreActionProcessing {
@@ -127,6 +126,7 @@ extension AppViewModel {
                 }
 
                 if self.isRuntimeRunning {
+                    self.updateDataAcquisitionPolicy()
                     if self.pendingCoreFeatureRecoveryState?.shouldRecoverAnyFeature == true {
                         await self.restoreCoreFeaturesAfterStartupIfNeeded()
                     }

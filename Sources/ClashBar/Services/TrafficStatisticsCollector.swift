@@ -32,6 +32,20 @@ final class TrafficStatisticsCollector: @unchecked Sendable {
         let chains: [String]?
         let metadata: Metadata?
 
+        let start: String?
+
+        init(from summary: ConnectionSummary) {
+            id = summary.id
+            upload = summary.upload
+            download = summary.download
+            start = summary.start
+            chains = summary.chains
+            metadata = summary.metadata.map {
+                Metadata(host: $0.host, sniffHost: $0.sniffHost, destinationIP: $0.destinationIP,
+                         process: $0.process, processPath: $0.processPath)
+            }
+        }
+
         var outbound: TrafficOutboundKind? {
             switch self.chains?.first?.trimmed.uppercased() {
             case "DIRECT", "PASS": .direct
@@ -49,7 +63,17 @@ final class TrafficStatisticsCollector: @unchecked Sendable {
     private let flushInterval: TimeInterval
     private var store: TrafficStatisticsStore?
     private var activeTargetID: String?
-    private var activeConnections: [String: (upload: Int64, download: Int64)] = [:]
+    private struct Counters {
+        let start: String?
+        let upload: Int64
+        let download: Int64
+    }
+    private struct Baseline {
+        let observed: Date
+        let counters: [String: Counters]
+    }
+    private var baselines: [String: Baseline] = [:]
+    private var rebaseTargets: Set<String> = []
     private var pending: [TrafficUsageEntry.Key: TrafficUsageEntry] = [:]
     private var flushTimer: DispatchSourceTimer?
     private var lastFlush = DispatchTime.now()
@@ -65,12 +89,46 @@ final class TrafficStatisticsCollector: @unchecked Sendable {
         self.queue.async { self.ingest(payload, targetID: targetID, now: now) }
     }
 
-    func reset() {
-        self.queue.async { self.flushAndReset() }
+    func processFrame(_ payload: Data, targetID: String, now: Date, record: Bool,
+                      previous: [ConnectionSummary], completion: @escaping @MainActor @Sendable (ConnectionFrame?) -> Void) {
+        queue.async {
+            let snapshot = try? self.decoder.decode(ConnectionsSnapshot.self, from: payload)
+            if record, let snapshot {
+                self.ingest(snapshot.connections.lazy.map(Connection.init(from:)), targetID: targetID, now: now)
+            } else if record {
+                self.ingest(payload, targetID: targetID, now: now)
+            }
+            let frame = snapshot.map { ConnectionFrame($0.connections, previous: previous, at: now) }
+            Task { @MainActor in completion(frame) }
+        }
+    }
+
+    func switchTarget() {
+        queue.async { self.flushAndReset() }
+    }
+
+    func pause(targetID: String) {
+        queue.async {
+            self.rebaseTargets.insert(targetID)
+            self.rebaseTargets.formUnion(self.baselines.keys)
+            self.baselines.removeAll()
+            self.flushAndReset()
+        }
+    }
+
+    func reset(targetID: String) {
+        queue.async {
+            self.baselines[targetID] = nil
+            self.rebaseTargets.remove(targetID)
+            self.flushAndReset()
+        }
     }
 
     func flushSynchronously() {
-        self.queue.sync { self.flushAndReset() }
+        self.queue.sync {
+            self.flushAndReset()
+            self.baselines.removeAll()
+        }
     }
 
     func queryReport(targetID: String, range: TrafficStatisticsRange, filter: TrafficOutboundFilter,
@@ -103,19 +161,36 @@ final class TrafficStatisticsCollector: @unchecked Sendable {
 
     private func ingest(_ payload: Data, targetID: String, now: Date) {
         guard let snapshot = try? self.decoder.decode(Snapshot.self, from: payload) else { return }
-        if self.activeTargetID != targetID {
-            self.flushAndReset(now: now)
-            self.activeTargetID = targetID
+        self.ingest(snapshot.connections, targetID: targetID, now: now)
+    }
+
+    private func ingest(_ connections: some Collection<Connection>, targetID: String, now: Date) {
+        if activeTargetID != targetID {
+            flushAndReset(now: now)
+            activeTargetID = targetID
         }
+        for (id, baseline) in baselines where now.timeIntervalSince(baseline.observed) > 3600 {
+            baselines[id] = nil
+            rebaseTargets.insert(id)
+        }
+        if baselines[targetID] == nil, baselines.count >= 8,
+           let oldest = baselines.min(by: { $0.value.observed < $1.value.observed })?.key {
+            baselines[oldest] = nil
+            rebaseTargets.insert(oldest)
+        }
+        let rebase = rebaseTargets.remove(targetID) != nil
+        let prior = baselines[targetID]?.counters
         let wasEmpty = self.pending.isEmpty
         let bucket = Int64(TrafficStatisticsRange.day.bucketStart(for: now, calendar: self.calendar).timeIntervalSince1970)
-        var next: [String: (upload: Int64, download: Int64)] = [:]
-        next.reserveCapacity(snapshot.connections.count)
-        for connection in snapshot.connections where next[connection.id] == nil {
-            let previous = self.activeConnections[connection.id]
+        var next: [String: Counters] = [:]
+        next.reserveCapacity(connections.count)
+        for connection in connections where next[connection.id] == nil {
+            var previous = prior?[connection.id]
+            if let start = connection.start, let known = previous?.start, start != known { previous = nil }
             let upload = max(0, connection.upload ?? previous?.upload ?? 0)
             let download = max(0, connection.download ?? previous?.download ?? 0)
-            next[connection.id] = (upload, download)
+            next[connection.id] = Counters(start: connection.start ?? previous?.start, upload: upload, download: download)
+            if rebase { continue }
             guard let outbound = connection.outbound else { continue }
             let deltaUp = upload >= (previous?.upload ?? 0) ? upload - (previous?.upload ?? 0) : upload
             let deltaDown = download >= (previous?.download ?? 0) ? download - (previous?.download ?? 0) : download
@@ -134,7 +209,7 @@ final class TrafficStatisticsCollector: @unchecked Sendable {
             if previous == nil { entry.connHits += 1 }
             self.pending[key] = entry
         }
-        self.activeConnections = next
+        baselines[targetID] = Baseline(observed: now, counters: next)
         guard !self.pending.isEmpty else { return }
         let monotonicNow = DispatchTime.now()
         if monotonicNow >= self.retryAfter,
@@ -159,7 +234,6 @@ final class TrafficStatisticsCollector: @unchecked Sendable {
     private func flushAndReset(now: Date = Date()) {
         if !self.pending.isEmpty { self.flushInBackground(now: now) }
         self.activeTargetID = nil
-        self.activeConnections.removeAll()
     }
 
     private func flushInBackground(now: Date) {

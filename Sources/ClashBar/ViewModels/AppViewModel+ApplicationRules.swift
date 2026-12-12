@@ -38,8 +38,8 @@ extension AppViewModel {
                              enableProcessLookup: Bool) async throws -> NativeRuleSaveResult {
         guard self.canEditQuickRules, self.isSelectedRoutingConfig(context.document.configURL),
             !self.isCoreSettingSyncing, !self.isTunSyncing else { throw QuickRuleError.contextChanged }
-        self.isQuickRuleSaving = true
-        defer { self.isQuickRuleSaving = false; self.refreshNativeRuleDocument() }
+        self.lifecycle.writer = .rules
+        defer { self.lifecycle.writer = nil; self.refreshNativeRuleDocument() }
         let edit = try ApplicationRuleService(homeDirectory: self.workingDirectoryManager.rootDirectoryURL)
             .prepare(rule: rule, document: context.document, enableProcessLookup: enableProcessLookup)
         let result = try await self.commitRoutingRuleEdit(edit, document: context.document,

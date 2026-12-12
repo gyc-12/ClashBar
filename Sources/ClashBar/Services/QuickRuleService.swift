@@ -34,11 +34,16 @@ struct NativeRuleEdit {
     let updatedData: Data
     let provider: LocalRuleProvider?
 
-    var hasChanges: Bool { self.originalData != self.updatedData }
+    var creating = false
+    var hasChanges: Bool { self.creating || self.originalData != self.updatedData }
 
     func checkUnchanged() throws {
-        guard try Data(contentsOf: self.configURL) == self.originalConfig,
-            try Data(contentsOf: self.targetURL) == self.originalData
+        if creating {
+            guard !FileManager.default.fileExists(atPath: targetURL.path) else { throw QuickRuleError.contextChanged }
+            return
+        }
+        guard (try? Data(contentsOf: self.configURL)) == self.originalConfig,
+            (try? Data(contentsOf: self.targetURL)) == self.originalData
         else { throw QuickRuleError.contextChanged }
     }
 }
@@ -48,7 +53,10 @@ struct QuickRuleService {
     let homeDirectory: URL
 
     func policies(in data: Data) throws -> [String] {
-        let document = try self.document(data)
+        policies(in: try self.document(data))
+    }
+
+    func policies(in document: [String: Any]) -> [String] {
         let groups = (document["proxy-groups"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
         let proxies = (document["proxies"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
         let builtins = ["DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE", "GLOBAL"]
@@ -228,55 +236,8 @@ struct QuickRuleService {
         apply: () async throws -> Void,
         restoreRuntime: () async throws -> Void
     ) async throws -> URL? {
-        try edit.checkUnchanged()
-        guard edit.hasChanges else {
-            try await apply()
-            return nil
-        }
-        let staged = try self.validationFiles(for: edit)
-        defer { staged.files.forEach { try? FileManager.default.removeItem(at: $0) } }
-        try await validate(staged.config.path)
-        try Task.checkCancellation()
-        try edit.checkUnchanged()
-        let backup = edit.targetURL.deletingLastPathComponent()
-            .appendingPathComponent(".\(edit.targetURL.lastPathComponent).clashbar-backup-\(UUID().uuidString)")
-        try self.writePrivate(edit.originalData, to: backup)
-        try self.replaceFile(edit.updatedData, at: edit.targetURL)
-        didWrite()
-        do {
-            try await apply()
-        } catch {
-            let applyError = error
-            // Never overwrite a concurrent edit, even when recovering from a failed reload.
-            guard try Data(contentsOf: edit.targetURL) == edit.updatedData else {
-                throw QuickRuleError.recoveryFailed(backup.path)
-            }
-            do {
-                try self.replaceFile(edit.originalData, at: edit.targetURL)
-                didWrite()
-                try await restoreRuntime()
-            } catch {
-                throw QuickRuleError.recoveryFailed(backup.path)
-            }
-            throw applyError
-        }
-        return backup
-    }
-
-    private func replaceFile(_ data: Data, at url: URL) throws {
-        let temporary = url.deletingLastPathComponent().appendingPathComponent(".clashbar-write-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let mode = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] ?? 0o600
-        guard
-            FileManager.default.createFile(
-                atPath: temporary.path,
-                contents: data,
-                attributes: [.posixPermissions: mode]
-            )
-        else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        guard rename(temporary.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try await NativeConfigTransaction.commit(edit, staging: self, validate: validate, didWrite: didWrite,
+                                                 apply: apply, restoreRuntime: restoreRuntime)
     }
 
     private func writePrivate(_ data: Data, to url: URL) throws {

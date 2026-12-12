@@ -9,8 +9,7 @@ struct WebDAVSyncSheetView: TranslatingView {
     @State private var password = ""
     @State private var rows: [WebDAVRemoteBackup] = []
     @State private var selected: String?
-    @State private var pending: WebDAVBackup?
-    @State private var destination: URL?
+    @State private var pending: WebDAVBackupStore.Preview?
     @State private var confirming = false
     @State private var busy = false
     @State private var feedback: String?
@@ -84,14 +83,13 @@ struct WebDAVSyncSheetView: TranslatingView {
             Button(tr("ui.action.cancel"), role: .cancel) { pending = nil }
             Button(tr("ui.dav.restore"), role: .destructive) {
                 perform {
-                    guard let destination else { throw WebDAVError.directory }
-                    let safety = try await appViewModel.restoreWebDAVBackup(backup, directory: destination)
+                    let safety = try await appViewModel.restoreWebDAVBackup(backup)
                     lastRestore = Date(); defaults.set(lastRestore, forKey: "clashbar.webdav.lastRestore")
                     feedback = tr("ui.dav.restored", safety.path); pending = nil
                 }
             }
         } message: { backup in
-            Text(tr("ui.dav.confirm_details", ValueFormatter.dateTime(backup.createdAt), backup.files.count, backup.hostName))
+            Text(tr("ui.dav.confirm_details", ValueFormatter.dateTime(backup.createdAt), backup.files.count, backup.hostName) + "\n" + summary(backup))
         }
     }
 
@@ -121,12 +119,34 @@ struct WebDAVSyncSheetView: TranslatingView {
     }
     private func previewRestore() async throws {
         guard let row = rows.first(where: { $0.name == selected }), let dir = appViewModel.configService.configDirectory else { throw WebDAVError.directory }
-        pending = try await service.download(row, settings: settings, password: password)
-        destination = dir; confirming = true
+        let backup = try await service.download(row, settings: settings, password: password)
+        let preview = try await WebDAVBackupStore().preview(backup, directory: dir)
+        if !preview.missingLocal.isEmpty {
+            failed = true
+            feedback = summary(preview) + "\n" + tr("ui.dav.error.local", preview.missingLocal.joined(separator: ", "))
+        } else if preview.changes.isEmpty {
+            feedback = summary(preview)
+        } else {
+            pending = preview
+            confirming = true
+        }
+    }
+
+    private func summary(_ plan: WebDAVBackupStore.Preview) -> String {
+        tr("ui.dav.preview", plan.added, plan.overwritten, plan.unchanged, plan.missingLocal.count)
     }
     private func show(_ error: Error) {
         failed = true
-        guard let e = error as? WebDAVError else { feedback = error is QuickRuleError ? appViewModel.quickRuleErrorText(error) : tr("ui.dav.error.io"); return }
+        guard let e = error as? WebDAVError else {
+            if error is QuickRuleError {
+                feedback = appViewModel.configErrorText(error)
+            } else if error is MihomoConfigValidationError || error is MihomoBinaryResolutionError {
+                feedback = appViewModel.coreErrorMessage(error)
+            } else {
+                feedback = tr("ui.dav.error.io")
+            }
+            return
+        }
         switch e {
         case .address: feedback = tr("ui.dav.error.address")
         case .directory: feedback = tr("ui.dav.error.directory")

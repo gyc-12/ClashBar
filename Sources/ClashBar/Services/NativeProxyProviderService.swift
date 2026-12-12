@@ -107,9 +107,9 @@ struct NativeProxyProviderService {
         var groups: [Node] { root[NativeProxyProviderService.groupsKey]?.array() ?? [] }
     }
 
-    func read(configURL: URL, data: Data? = nil) throws -> NativeProxyProviderDocument {
+    func read(configURL: URL, data: Data? = nil, root: Node? = nil) throws -> NativeProxyProviderDocument {
         let data = try data ?? Data(contentsOf: configURL)
-        return try makeDocument(configURL: configURL, data: data, parsed: parse(data))
+        return try makeDocument(configURL: configURL, data: data, parsed: parse(data, root: root))
     }
 
     private func makeDocument(configURL: URL, data: Data, parsed: Parsed) throws -> NativeProxyProviderDocument {
@@ -667,7 +667,7 @@ struct NativeProxyProviderService {
                 userAgents: userAgents, prefix: prefix))
     }
 
-    private func parse(_ data: Data) throws -> Parsed {
+    private func parse(_ data: Data, root sharedRoot: Node? = nil) throws -> Parsed {
         guard let text = String(data: data, encoding: .utf8) else { throw NativeProxyProviderError.invalidConfig }
         let newline = text.contains("\r\n") ? "\r\n" : "\n"
         var lines = text.components(separatedBy: newline)
@@ -683,7 +683,7 @@ struct NativeProxyProviderService {
             metadata = try yaml(contents.map { String($0.dropFirst(2)) }.joined(separator: "\n"))
             lines.removeSubrange(start...end)
         } else if lines.contains(Self.end) { throw NativeProxyProviderError.invalidConfig }
-        let source = try yaml(lines.joined(separator: newline))
+        let source = try sharedRoot ?? yaml(lines.joined(separator: newline))
         let root = try expanded(source)
         let active = try fields(root[Self.providersKey] ?? mapping([])).map(\.0)
         let suspended = metadata["definitions"] ?? mapping([])

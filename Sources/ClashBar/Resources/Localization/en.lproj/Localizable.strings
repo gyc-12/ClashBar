@@ -324,6 +324,8 @@
 "app.core.setup_required.title" = "Install Mihomo Core";
 "app.core.setup_required.message" = "This build does not bundle mihomo. Before first use, copy an executable named \"mihomo\" into:\n%@\n\nClashBar will load the core from that folder.";
 
+"log.system_proxy.cleanup_failed" = "Could not clear the local proxy (%@). Check System Settings → Network → Proxies and disable the old ClashBar ports.";
+"log.remote.rebind_failed" = "Cannot reach %@. Check the address, protocol and secret in Manage Machines.";
 "log.process.terminated" = "mihomo terminated with code %d";
 "log.working_dir_init_failed" = "Failed to initialize working directory: %@";
 "log.start.no_config" = "No config file selected";
@@ -795,6 +797,11 @@
 "ui.batch_unlock.google_clean" = "Clean (%@)";
 "ui.batch_unlock.google_cn" = "CN Redirect";
 "ui.batch_unlock.google_clean_short" = "Clean %@";
+"ui.sites.supported" = "Supported · %@";
+"ui.sites.restricted_region" = "Blocked · %@";
+"ui.sites.restricted" = "Blocked";
+"ui.sites.indeterminate" = "Unconfirmed";
+"ui.sites.proxy_auth_required" = "Proxy auth";
 "ui.batch_unlock.google_cn_short" = "CN";
 "ui.batch_unlock.google_unknown_short" = "Geo ?";
 "ui.batch_unlock.google_error_short" = "Geo Err";
@@ -952,3 +959,11 @@
 "ui.egress.details" = "Egress IP intelligence details";
 "ui.egress.score" = "Abuser score %@";
 "ui.egress.origin_hint" = "Based on ASN registration country and IP geolocation.";
+"log.system_proxy.restore_skipped" = "A system proxy is already active. Kept its current settings.";
+"log.config.backup_created" = "Configuration backup saved to %@";
+"log.config.applied" = "Saved and reloaded %@";
+"log.config.saved" = "Saved %@ without reloading";
+"log.config.context_changed" = "The configuration, subscription source or runtime changed. Review it and try again.";
+"log.config.invalid_yaml" = "Use a valid mihomo YAML mapping.";
+"log.config.stop_before_delete" = "Stop the core or add another configuration before deleting this one.";
+"ui.dav.preview" = "%d new, %d overwritten, %d unchanged, %d missing local dependencies.";

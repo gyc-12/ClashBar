@@ -73,7 +73,7 @@ struct ConnectionsTabView: TranslatingView {
             self.restoreStoredPreferences()
             self.refreshData()
         }
-        .onChange(of: self.connectionsStore.connections) { _ in if self.viewModel.section == .active { self.refreshData() } }
+        .onChange(of: self.connectionsStore.revision) { _ in if self.viewModel.section == .active { self.refreshData() } }
         .onChange(of: self.connectionsStore.closedConnections) { _ in if self.viewModel.section == .closed { self.refreshData() } }
         .onChange(of: self.viewModel.section) { _ in self.refreshData() }
         .onChange(of: self.connectionsStore.sessionID) { _ in
@@ -108,7 +108,7 @@ struct ConnectionsTabView: TranslatingView {
         self.viewModel.updateVisibleConnections(
             from: self.connectionsStore.connections,
             closed: self.connectionsStore.closedConnections,
-            searchText: { connection in self.connectionSearchText(for: connection) })
+            searchText: Self.connectionSearchText(for:))
     }
 
     private func restoreStoredPreferences() {
@@ -652,7 +652,7 @@ struct ConnectionsTabView: TranslatingView {
         return ("globe", nativeSecondaryLabel)
     }
 
-    func connectionSearchText(for conn: ConnectionSummary) -> String {
+    nonisolated static func connectionSearchText(for conn: ConnectionSummary) -> String {
         let host = conn.metadata?.host ?? ""
         let destinationIP = conn.metadata?.destinationIP ?? ""
         let sourceIP = conn.metadata?.sourceIP ?? ""
@@ -660,7 +660,7 @@ struct ConnectionsTabView: TranslatingView {
         let id = conn.id
         let rule = conn.rule ?? ""
         let rulePayload = conn.rulePayload ?? ""
-        let chains = self.connectionChainsParts(conn.chains).joined(separator: " > ")
+        let chains = (conn.chains ?? []).compactMap(\.trimmedNonEmpty).reversed().joined(separator: " > ")
         let start = conn.start ?? ""
         let process = conn.metadata?.process ?? ""
         let processPath = conn.metadata?.processPath ?? ""

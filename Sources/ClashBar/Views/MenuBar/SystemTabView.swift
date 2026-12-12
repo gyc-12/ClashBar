@@ -807,7 +807,7 @@ struct SystemTabView: TranslatingView {
                         item.title,
                         symbol: item.symbol,
                         isOn: item.isOn,
-                        isDisabled: self.appViewModel.isCoreSettingSyncing,
+                        isDisabled: self.appViewModel.isCoreSettingSyncing || !self.appViewModel.canEditControllerSettings,
                         showsDivider: !isRemote || item.id != coreToggleItems.last?.id)
                 }
                 if !isRemote {

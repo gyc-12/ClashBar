@@ -326,6 +326,8 @@
 "app.core.setup_required.title" = "安装 Mihomo 内核";
 "app.core.setup_required.message" = "当前版本不内置 mihomo。首次使用前，请将名为“mihomo”的可执行文件复制到以下目录：\n%@\n\nClashBar 之后会从该目录读取内核。";
 
+"log.system_proxy.cleanup_failed" = "本机代理清理失败（%@）。请在系统设置 → 网络 → 代理中检查并关闭原 ClashBar 端口。";
+"log.remote.rebind_failed" = "无法连接 %@。请在机器管理中检查地址、协议和密钥。";
 "log.process.terminated" = "mihomo 已退出，退出码 %d";
 "log.working_dir_init_failed" = "初始化工作目录失败: %@";
 "log.start.no_config" = "未选择配置文件";
@@ -795,6 +797,11 @@
 "ui.batch_unlock.google_clean" = "未送中 (%@)";
 "ui.batch_unlock.google_cn" = "已送中 (CN)";
 "ui.batch_unlock.google_clean_short" = "未送中 %@";
+"ui.sites.supported" = "支持 · %@";
+"ui.sites.restricted_region" = "受限 · %@";
+"ui.sites.restricted" = "受限";
+"ui.sites.indeterminate" = "待确认";
+"ui.sites.proxy_auth_required" = "需代理认证";
 "ui.batch_unlock.google_cn_short" = "已送中 CN";
 "ui.batch_unlock.google_unknown_short" = "Google 未知";
 "ui.batch_unlock.google_error_short" = "Google 异常";
@@ -952,3 +959,11 @@
 "ui.egress.details" = "出口 IP 情报详情";
 "ui.egress.score" = "滥用分数 %@";
 "ui.egress.origin_hint" = "依据 ASN 注册国家与 IP 定位国家比较。";
+"log.system_proxy.restore_skipped" = "系统代理已开启，已保留当前设置。";
+"log.config.backup_created" = "配置备份已保存到 %@";
+"log.config.applied" = "%@ 已保存并重载";
+"log.config.saved" = "%@ 已保存，未重载";
+"log.config.context_changed" = "配置、订阅来源或运行状态已变化，请重新确认后重试。";
+"log.config.invalid_yaml" = "配置须为有效的 mihomo YAML 映射。";
+"log.config.stop_before_delete" = "请先停止核心，或添加另一份可接管的配置。";
+"ui.dav.preview" = "新增 %d 个，覆盖 %d 个，未变 %d 个，缺少本机依赖 %d 个。";

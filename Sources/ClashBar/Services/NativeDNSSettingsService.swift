@@ -19,6 +19,10 @@ struct NativeDNSSettingsService {
               let root = try? Yams.compose(yaml: text), root.mapping != nil else {
             throw QuickRuleError.invalidConfig
         }
+        return snapshot(configURL: configURL, content: content, root: root)
+    }
+
+    func snapshot(configURL: URL, content: Data, root: Node) -> NativeDNSSnapshot {
         let dns = root["dns"]
         let tun = root["tun"]
         return NativeDNSSnapshot(

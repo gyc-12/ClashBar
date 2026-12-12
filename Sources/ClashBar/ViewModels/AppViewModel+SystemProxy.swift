@@ -144,16 +144,56 @@ extension AppViewModel {
         }
     }
 
-    func applySystemProxy(enabled: Bool, host: String, ports: SystemProxyPorts) async throws {
-        try await self.systemProxyService.apply(enabled: enabled, host: host, ports: ports)
+    @discardableResult
+    func enableManagedSystemProxy(host: String, ports: SystemProxyPorts, onlyIfDisabled: Bool = false) async throws -> Bool {
+        let target = ManagedProxyTarget(host: host, ports: ports, isLocal: !self.isRemoteTarget)
+        let generation = self.localCoreExitGeneration
+        guard try await self.systemProxyService.enable(host: host, ports: ports, onlyIfDisabled: onlyIfDisabled)
+        else { return false }
+        self.managedProxyTarget = target
+        self.isSystemProxyEnabled = true
+        // Authorization can finish after the process has already exited.
+        if target.isLocal, generation != self.localCoreExitGeneration {
+            await self.clearLocalProxyAfterCoreExit()
+            throw CancellationError()
+        }
+        return true
     }
 
-    func readSystemProxyEnabledState() async throws -> Bool {
-        try await self.systemProxyService.isEnabled()
+    func forgetSystemProxyRecovery() {
+        self.pendingCoreFeatureRecoveryState = self.pendingCoreFeatureRecoveryState?.tunEnabled == true
+            ? CoreFeatureRecoveryState(systemProxyEnabled: false, tunEnabled: true) : nil
+        self.defaults.removeObject(forKey: self.systemProxyEnabledOnQuitKey)
     }
 
-    func readSystemProxyActiveDisplay() async throws -> String? {
-        try await self.systemProxyService.readActiveDisplay()
+    func clearManagedSystemProxy(_ target: ManagedProxyTarget) async throws {
+        let cleared = try await self.systemProxyService.clearIfMatching(target)
+        guard target == self.managedProxyTarget else { return }
+        self.managedProxyTarget = nil
+        self.isSystemProxyEnabled = false
+        self.systemProxyActiveDisplay = nil
+        self.clearSystemProxyOpenFailureHint()
+        if cleared {
+            self.appendLog(level: "info", message: self.tr("log.system_proxy.toggled", self.tr("log.system_proxy.disabled")))
+        } else {
+            self.forgetSystemProxyRecovery()
+        }
+    }
+
+    @discardableResult
+    func clearLocalProxyAfterCoreExit() async -> String? {
+        guard let target = self.managedProxyTarget, target.isLocal else { return nil }
+        self.isProxySyncing = true
+        defer { self.isProxySyncing = false }
+        do {
+            try await self.clearManagedSystemProxy(target)
+            return nil
+        } catch {
+            let hint = self.tr("log.system_proxy.cleanup_failed", self.systemProxyErrorMessage(error))
+            self.systemProxyOpenFailureHint = hint
+            self.appendLog(level: "error", message: hint)
+            return hint
+        }
     }
 
     func isSystemProxyConfigured(host: String, ports: SystemProxyPorts) async throws -> Bool {
@@ -226,23 +266,26 @@ extension AppViewModel {
     }
 
     func ensureSystemProxyConsistencyOnFirstLaunchIfNeeded() async {
-        guard !didCheckSystemProxyConsistencyOnLaunch else { return }
+        guard !self.isRemoteTarget, !didCheckSystemProxyConsistencyOnLaunch else { return }
         guard isRuntimeRunning else { return }
         guard self.hasSystemProxyOpenIntent else {
             self.resetSystemProxyObservedState()
             didCheckSystemProxyConsistencyOnLaunch = true
             return
         }
-        guard isSystemProxyEnabled else {
+        guard isSystemProxyEnabled, let managed = self.managedProxyTarget, managed.isLocal else {
             didCheckSystemProxyConsistencyOnLaunch = true
             return
         }
 
         do {
+            let session = self.controllerSessionID
             let target = try await resolveSystemProxyTargetFromRuntimeConfig()
-            let isConfigured = try await isSystemProxyConfigured(host: target.host, ports: target.ports)
-            if !isConfigured {
-                try await self.applySystemProxy(enabled: true, host: target.host, ports: target.ports)
+            guard try await self.isSystemProxyConfigured(host: managed.host, ports: managed.ports),
+                  self.isCurrentControllerSession(session), self.managedProxyTarget == managed,
+                  self.processManager.isRunning else { return }
+            if managed.host != target.host || managed.ports != target.ports {
+                try await self.enableManagedSystemProxy(host: target.host, ports: target.ports)
                 appendLog(
                     level: "info",
                     message: tr("log.system_proxy.startup_repaired", target.host, target.ports.primaryPort ?? 0))
@@ -376,8 +419,8 @@ extension AppViewModel {
         successMessage: String,
         operation: () async throws -> Void) async -> Bool
     {
-        self.settingsFeedbackClearTask?.cancel()
-        self.settingsFeedbackClearTask = nil
+        self.controllerSession.settingsFeedbackClearTask?.cancel()
+        self.controllerSession.settingsFeedbackClearTask = nil
         self.settingsSyncingKey = syncingKey
         self.settingsErrorMessage = nil
         self.settingsSavedMessage = nil

@@ -170,6 +170,30 @@ struct NativePanelPresentationTests {
         }
     }
 
+    @Test func literalLocalizationKeysExistInBothLanguages() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/ClashBar")
+        let files = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        let literal = try NSRegularExpression(pattern: #""((?:ui|app|log|fmt)\.[\w.-]*\w)""#)
+        var references: [String: String] = [:]
+        for case let file as URL in files where file.pathExtension == "swift" {
+            let source = try String(contentsOf: file, encoding: .utf8) as NSString
+            for match in literal.matches(in: source as String, range: NSRange(location: 0, length: source.length)) {
+                let key = source.substring(with: match.range(at: 1))
+                if key != "app.badge" { references[key] = file.lastPathComponent } // SF Symbol
+            }
+        }
+        #expect(references["ui.batch_unlock.status.pending"] != nil)
+        for language in AppLanguage.allCases {
+            let url = root.appendingPathComponent("Resources/Localization/\(language.rawValue).lproj/Localizable.strings")
+            let data = try Data(contentsOf: url)
+            let table = try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
+            for (key, file) in references where table[key] == nil {
+                Issue.record("\(file): missing \(language.rawValue) translation for \(key)")
+            }
+        }
+    }
+
     @MainActor
     @Test func maintenanceRowsExposeAllNativeSettingsActions() {
         let kinds = MaintenanceRowKind.allCases
@@ -725,7 +749,7 @@ struct NativePanelPresentationTests {
     }
 
     @MainActor
-    @Test func connectionsAndLogsPauseFreezesLiveUpdatesWhileAllowingLocalFiltering() {
+    @Test func connectionsAndLogsPauseFreezesLiveUpdatesWhileAllowingLocalFiltering() async {
         let connVM = ConnectionsViewModel()
         let c1 = ConnectionSummary(id: "1", upload: 10, download: 20, start: nil, rule: "DOMAIN", rulePayload: "apple.com",
                                    chains: ["DIRECT"], metadata: ConnectionMetadata(network: "tcp", sourceIP: nil, destinationIP: nil,
@@ -737,24 +761,24 @@ struct NativePanelPresentationTests {
                                                                                    host: "github.com", process: nil, processPath: nil,
                                                                                    sourcePort: nil, destinationPort: nil, dnsMode: nil,
                                                                                    sniffHost: nil, inboundName: nil))
-        let search: (ConnectionSummary) -> String = { $0.metadata?.host ?? "" }
-        connVM.updateVisibleConnections(from: [c1], searchText: search)
+        let search: @Sendable (ConnectionSummary) -> String = { $0.metadata?.host ?? "" }
+        await connVM.updateVisibleConnections(from: [c1], searchText: search).value
         #expect(connVM.visibleConnections.map(\.id) == ["1"])
 
         connVM.togglePause(currentConnections: [c1])
-        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        await connVM.updateVisibleConnections(from: [c1, c2], searchText: search).value
         #expect(connVM.visibleConnections.map(\.id) == ["1"])
 
         connVM.filterText = "nonexistent"
-        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        await connVM.updateVisibleConnections(from: [c1, c2], searchText: search).value
         #expect(connVM.visibleConnections.isEmpty && connVM.hasActiveFilters)
         connVM.resetFilters()
         connVM.removePausedConnections(ids: ["1"])
-        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        await connVM.updateVisibleConnections(from: [c1, c2], searchText: search).value
         #expect(connVM.visibleConnections.isEmpty)
 
         connVM.togglePause(currentConnections: [c1, c2])
-        connVM.updateVisibleConnections(from: [c1, c2], searchText: search)
+        await connVM.updateVisibleConnections(from: [c1, c2], searchText: search).value
         #expect(connVM.visibleConnections.map(\.id) == ["1", "2"])
 
         let logVM = LogsViewModel()

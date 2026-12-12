@@ -8,20 +8,28 @@ struct NativeRuleService {
 
     func read(configURL: URL, data: Data? = nil) throws -> NativeRuleDocument {
         let data = try data ?? Data(contentsOf: configURL)
-        let dictionary = try self.dictionary(data)
         let root = try self.root(data)
+        guard let dictionary = root.any as? [String: Any] else { throw QuickRuleError.invalidConfig }
+        return try read(configURL: configURL, data: data, root: root, dictionary: dictionary)
+    }
+
+    func read(configURL: URL, data: Data, root: Node, dictionary: [String: Any]) throws -> NativeRuleDocument {
+        guard let mapping = root.mapping, mapping.filter({ $0.key.string == "rules" }).count <= 1 else {
+            throw QuickRuleError.invalidConfig
+        }
         let rules = try self.ruleStrings(dictionary)
-        let comments = self.sourceComments(root: root, data: data, rules: rules)
+        let comments = Self.sourceComments(root: root, data: data, rules: rules)
+        let path = configURL.standardizedFileURL.resolvingSymlinksInPath().path
         let entries = rules.enumerated().map { index, raw in
             NativeRuleEntry(
                 index: index, raw: raw,
                 isCustom: comments[index]?.components(separatedBy: .whitespaces)
                     .contains(Self.customMarker) == true,
-                sourcePath: configURL.standardizedFileURL.resolvingSymlinksInPath().path)
+                sourcePath: path)
         }
         return NativeRuleDocument(
             configURL: configURL, originalData: data, entries: entries,
-            policies: try QuickRuleService(homeDirectory: self.homeDirectory).policies(in: data),
+            policies: QuickRuleService(homeDirectory: self.homeDirectory).policies(in: dictionary),
             providerNames: (dictionary["rule-providers"] as? [String: Any] ?? [:]).keys.sorted(),
             subRuleNames: (dictionary["sub-rules"] as? [String: Any] ?? [:]).keys.sorted())
     }
@@ -72,7 +80,7 @@ struct NativeRuleService {
             field.value.scalar?.anchor == nil, let mark = field.key.mark, mark.column == 1,
             let valueMark = field.value.mark, valueMark.line == mark.line,
             ![.literal, .folded].contains(field.value.scalar?.style), root.mapping?.style != .flow {
-            let comment = self.comment(in: String(lines[mark.line - 1].dropFirst(valueMark.column - 1)),
+            let comment = Self.comment(in: String(lines[mark.line - 1].dropFirst(valueMark.column - 1)),
                                        style: field.value.scalar?.style ?? .plain)
             lines[mark.line - 1] = "find-process-mode: strict" + (comment.isEmpty ? "" : " " + comment)
             let candidate = lines.joined(separator: newline)
@@ -87,7 +95,7 @@ struct NativeRuleService {
             }
         }
         let document = try self.read(configURL: configURL, data: data)
-        let comments = self.sourceComments(root: root, data: data, rules: document.entries.map(\.raw))
+        let comments = Self.sourceComments(root: root, data: data, rules: document.entries.map(\.raw))
         let expanded = try Yams.dump(object: intended, width: -1, allowUnicode: true)
         let expandedData = Data(expanded.utf8)
         let locations = self.locations(root: try self.root(expandedData), data: expandedData, rules: document.entries.map(\.raw))
@@ -132,16 +140,16 @@ struct NativeRuleService {
         return value as? [String] ?? []
     }
 
-    private func rulesNode(in root: Node, depth: Int = 0) -> Node? {
+    private static func rulesNode(in root: Node, depth: Int = 0) -> Node? {
         guard depth < 16 else { return nil }
         if let rules = root["rules"] { return rules }
         if let merge = root["<<"] {
             if let sequence = merge.sequence {
                 for node in sequence {
-                    if let rules = self.rulesNode(in: node, depth: depth + 1) { return rules }
+                    if let rules = Self.rulesNode(in: node, depth: depth + 1) { return rules }
                 }
             } else {
-                return self.rulesNode(in: merge, depth: depth + 1)
+                return Self.rulesNode(in: merge, depth: depth + 1)
             }
         }
         return nil
@@ -149,7 +157,7 @@ struct NativeRuleService {
 
     /// Use parser marks, then independently decode each scalar to avoid guessing YAML quoting.
     private func locations(root: Node, data: Data, rules: [String]) -> [Int: Location] {
-        guard let sequence = self.rulesNode(in: root)?.sequence, sequence.style != .flow, sequence.count == rules.count
+        guard let sequence = Self.rulesNode(in: root)?.sequence, sequence.style != .flow, sequence.count == rules.count
         else {
             return [:]
         }
@@ -168,18 +176,25 @@ struct NativeRuleService {
             let prefix = String(line[..<start])
             guard prefix.trimmingCharacters(in: .whitespaces) == "-" else { continue }
             let tail = String(line[start...])
-            guard (try? Yams.load(yaml: "value: " + tail) as? [String: String])?["value"] == rules[index] else {
-                continue
-            }
-            let comment = self.comment(in: tail, style: scalar.style)
+            let comment = Self.comment(in: tail, style: scalar.style)
+            let plain = scalar.style == .plain && tail.dropLast(comment.count).trimmingCharacters(in: .whitespaces) == rules[index]
+            guard plain || (try? Yams.load(yaml: "value: " + tail) as? [String: String])?["value"] == rules[index] else { continue }
             result[index] = Location(line: mark.line - 1, prefix: prefix, comment: comment)
         }
         return result
     }
 
     /// Read provenance even when a scalar requires equivalent YAML expansion for editing.
-    private func sourceComments(root: Node, data: Data, rules: [String]) -> [Int: String] {
-        guard let sequence = self.rulesNode(in: root)?.sequence, sequence.count == rules.count else { return [:] }
+    static func customIndices(data: Data, rules: [String]) throws -> Set<Int> {
+        guard !rules.isEmpty, let root = try Yams.compose(yaml: String(decoding: data, as: UTF8.self)) else { return [] }
+        let comments = sourceComments(root: root, data: data, rules: rules)
+        return Set(comments.compactMap { index, comment in
+            comment.components(separatedBy: .whitespaces).contains(customMarker) ? index : nil
+        })
+    }
+
+    private static func sourceComments(root: Node, data: Data, rules: [String]) -> [Int: String] {
+        guard let sequence = Self.rulesNode(in: root)?.sequence, sequence.count == rules.count else { return [:] }
         let text = String(decoding: data, as: UTF8.self)
         let lines = text.components(separatedBy: text.contains("\r\n") ? "\r\n" : "\n")
         var comments: [Int: String] = [:]
@@ -199,13 +214,13 @@ struct NativeRuleService {
             guard mark.column > 0, mark.column - 1 <= line.unicodeScalars.count else { continue }
             let start = line.unicodeScalars.index(line.unicodeScalars.startIndex, offsetBy: mark.column - 1)
             let tail = String(line[start...])
-            let comment = self.comment(in: tail, style: scalar.style)
+            let comment = Self.comment(in: tail, style: scalar.style)
             if !comment.isEmpty { comments[index] = comment }
         }
         return comments
     }
 
-    private func comment(in text: String, style: Node.Scalar.Style) -> String {
+    private static func comment(in text: String, style: Node.Scalar.Style) -> String {
         var quote: Character? = style == .singleQuoted ? "'" : (style == .doubleQuoted ? "\"" : nil)
         var index = quote.flatMap { text.firstIndex(of: $0) }.map { text.index(after: $0) } ?? text.startIndex
         while index < text.endIndex {
@@ -253,7 +268,7 @@ struct NativeRuleService {
         var lines = text.components(separatedBy: newline)
         let root = try self.root(data)
         let locations = self.locations(root: root, data: data, rules: document.entries.map(\.raw))
-        let comments = self.sourceComments(root: root, data: data, rules: document.entries.map(\.raw))
+        let comments = Self.sourceComments(root: root, data: data, rules: document.entries.map(\.raw))
         var intended = try self.dictionary(data)
         intended["rules"] = entries.map(\.raw)
 

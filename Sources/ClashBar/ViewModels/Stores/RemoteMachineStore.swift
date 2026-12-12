@@ -28,6 +28,7 @@ final class RemoteMachineStore: ObservableObject {
 
     private struct Probe {
         let generation: Int
+        let forSelection: Bool
         let task: Task<MachineConnectionStatus, Never>
     }
 
@@ -65,9 +66,11 @@ final class RemoteMachineStore: ObservableObject {
 
     func updateMachine(_ machine: RemoteMachine) {
         guard let index = self.machines.firstIndex(where: { $0.id == machine.id }) else { return }
-        self.cancelProbe(for: machine.id)
+        if !self.machines[index].hasSameConnection(as: machine) {
+            self.cancelProbe(for: machine.id)
+            self.machineStatuses[machine.id] = .unknown
+        }
         self.machines[index] = machine
-        self.machineStatuses[machine.id] = .unknown
         self.persist()
     }
 
@@ -108,12 +111,16 @@ final class RemoteMachineStore: ObservableObject {
     }
 
     func checkConnectivity(for machine: RemoteMachine) {
-        _ = self.startProbe(for: machine)
+        guard self.probes[machine.id] == nil else { return }
+        _ = self.startProbe(for: machine, forSelection: false)
     }
 
     @discardableResult
     func refreshConnectivity(for machine: RemoteMachine) async -> MachineConnectionStatus {
-        await self.startProbe(for: machine).value
+        for (id, probe) in self.probes where probe.forSelection {
+            self.cancelProbe(for: id)
+        }
+        return await self.startProbe(for: machine, forSelection: true).value
     }
 
     func testConnection(to machine: RemoteMachine) async -> MachineConnectionStatus {
@@ -131,16 +138,15 @@ final class RemoteMachineStore: ObservableObject {
         }
     }
 
-    func stopPeriodicConnectivityChecks() {
+    func stopPeriodicConnectivityChecks(includingSelection: Bool = false) {
         self.connectivityTimer?.cancel()
         self.connectivityTimer = nil
-        for probe in self.probes.values {
-            probe.task.cancel()
+        for (id, probe) in self.probes where includingSelection || !probe.forSelection {
+            self.cancelProbe(for: id)
         }
-        self.probes.removeAll()
     }
 
-    private func startProbe(for machine: RemoteMachine) -> Task<MachineConnectionStatus, Never> {
+    private func startProbe(for machine: RemoteMachine, forSelection: Bool) -> Task<MachineConnectionStatus, Never> {
         guard self.machines.contains(machine) else { return Task { .unknown } }
 
         self.cancelProbe(for: machine.id)
@@ -153,8 +159,8 @@ final class RemoteMachineStore: ObservableObject {
             let status = await Self.probe(machine: machine, session: session)
             guard let self, !Task.isCancelled,
                   self.probes[machine.id]?.generation == generation,
-                  self.machines.contains(machine)
-            else { return status }
+                  self.machines.contains(where: { $0.id == machine.id && $0.hasSameConnection(as: machine) })
+            else { return MachineConnectionStatus.unknown }
 
             if self.machineStatuses[machine.id] != status {
                 self.machineStatuses[machine.id] = status
@@ -162,12 +168,14 @@ final class RemoteMachineStore: ObservableObject {
             self.probes[machine.id] = nil
             return status
         }
-        self.probes[machine.id] = Probe(generation: generation, task: task)
+        self.probes[machine.id] = Probe(generation: generation, forSelection: forSelection, task: task)
         return task
     }
 
     private func cancelProbe(for id: UUID) {
-        self.probes.removeValue(forKey: id)?.task.cancel()
+        guard let probe = self.probes.removeValue(forKey: id) else { return }
+        probe.task.cancel()
+        if self.machineStatuses[id] == .checking { self.machineStatuses[id] = .unknown }
     }
 
     private func persist() {

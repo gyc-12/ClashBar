@@ -239,7 +239,7 @@ struct ProxyTrafficOverviewSection: TranslatingView {
                 .disabled(self.appViewModel.isCoreActionProcessing)
             } else {
                 Button(self.tr("ui.quick.import_local_config")) {
-                    self.appViewModel.importLocalConfigFile()
+                    Task { await self.appViewModel.importLocalConfigFile() }
                 }
                 .appBorderedButtonStyle(prominent: true)
                 .controlSize(.small)
@@ -495,7 +495,7 @@ struct ConfigSwitcherMenu: TranslatingView {
                         showsDivider: ConfigManagementRowKind.importLocalConfig.showsDivider)
                     {
                         dismiss()
-                        appViewModel.importLocalConfigFile()
+                        Task { await appViewModel.importLocalConfigFile() }
                     }
 
                     ConfigManagementActionRow(
@@ -641,8 +641,7 @@ extension ProxyTabView {
     }
 
     var systemProxyInlineFailureText: String? {
-        guard !self.appViewModel.isSystemProxyEnabled else { return nil }
-        return self.appViewModel.systemProxyOpenFailureHint?.trimmedNonEmpty
+        self.appViewModel.systemProxyOpenFailureHint?.trimmedNonEmpty
     }
 
     var systemProxyScopeLabel: String? {

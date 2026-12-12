@@ -5,6 +5,26 @@ import Yams
 @testable import ClashBar
 
 struct BatchAIUnlockTests {
+    @MainActor @Test func stoppedProbeCannotUpdateOrFinishItsReplacement() {
+        var run = BatchProbeRunID()
+        let first = run.renew()
+        var events: [String] = []
+        run.ifCurrent(first) { events.append("first") }
+        run.renew()
+        run.ifCurrent(first) { events.append("late progress") }
+        let second = run.renew()
+        var activeTask: UUID? = second
+        for callback in ["progress", "completion", "cancellation", "error"] {
+            run.ifCurrent(first) {
+                events.append(callback)
+                activeTask = nil
+            }
+        }
+        run.ifCurrent(second) { events.append("second") }
+        #expect(events == ["first", "second"])
+        #expect(activeTask == second)
+    }
+
     @Test func candidateBuilderSkipsBuiltInAndTimedOutNodesPreservingOrder() {
         let raw = [
             "DIRECT",

@@ -2,7 +2,9 @@ import Foundation
 
 @MainActor
 final class ConnectionsStore: ObservableObject {
-    static let historyLimit = 200
+    nonisolated static let historyLimit = 200
+    private(set) var generation = 0
+    @Published private(set) var revision = 0
     @Published private(set) var connections: [ConnectionSummary] = []
     @Published private(set) var closedConnections: [ClosedConnectionRecord] = []
     @Published private(set) var sessionID = UUID()
@@ -11,27 +13,32 @@ final class ConnectionsStore: ObservableObject {
     private(set) var hasLiveSnapshot = false
 
     func applySnapshot(_ next: [ConnectionSummary], at observedAt: Date = Date()) {
-        self.hasLiveSnapshot = true
-        defer { self.hasHistoryBaseline = true }
-        guard self.connections != next else { return }
-        if self.hasHistoryBaseline, !self.connections.isEmpty {
-            let liveIDs = Set(next.lazy.map(\.id))
-            let disappeared = self.connections.lazy.filter { !liveIDs.contains($0.id) }
-                .prefix(Self.historyLimit).map { ClosedConnectionRecord(summary: $0, closedAt: observedAt) }
-            let newRecords = Array(disappeared)
-            if !newRecords.isEmpty {
-                self.closedConnections = newRecords + self.closedConnections.prefix(Self.historyLimit - newRecords.count)
-            }
-        }
-        self.connections = next
+        publish(ConnectionFrame(next, previous: connections, at: observedAt))
     }
 
-    func invalidateStreamSnapshot() { self.hasLiveSnapshot = false }
+    func publish(_ frame: ConnectionFrame) {
+        hasLiveSnapshot = true
+        defer { hasHistoryBaseline = true }
+        guard frame.changed else { return }
+        if hasHistoryBaseline, !frame.disappeared.isEmpty {
+            closedConnections = frame.disappeared + closedConnections.prefix(Self.historyLimit - frame.disappeared.count)
+        }
+        connections = frame.connections
+        revision += 1
+    }
+
+    func invalidateStreamSnapshot() {
+        hasLiveSnapshot = false
+        generation += 1
+    }
 
     func releaseActiveSnapshot() {
         self.invalidateStreamSnapshot()
         self.hasHistoryBaseline = false
-        if !self.connections.isEmpty { self.connections = [] }
+        if !connections.isEmpty {
+            connections = []
+            revision += 1
+        }
     }
 
     func clearHistory() {

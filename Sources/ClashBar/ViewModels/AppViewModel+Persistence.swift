@@ -30,9 +30,7 @@ extension AppViewModel {
 
     private func applySelectedConfig(_ selected: URL?) -> String? {
         guard let selected else { return nil }
-        let selectedPath = self.syncSelectedConfigSelection(selected)
-        self.syncConfigDisplayState()
-        return selectedPath
+        return self.syncSelectedConfigSelection(selected)
     }
 
     func restoreSavedConfigDirectory() {
@@ -64,7 +62,7 @@ extension AppViewModel {
             self.presentedConfigURL = selected
             if !self.isRemoteTarget { self.clearProxyPresentation() }
         }
-        self.refreshNativeRuleDocument()
+        self.scheduleNativeSnapshot()
         configDirectoryPath = configService.configDirectory?.path ?? "-"
         availableConfigFileNames = configService.availableConfigs.map(\.lastPathComponent)
         if selectedConfigName == "-", let first = availableConfigFileNames.first {
@@ -77,7 +75,7 @@ extension AppViewModel {
 
     func ensureAPIClient() {
         if let apiClient, apiClient.controller == controller, apiClient.secret == controllerSecret { return }
-        apiClient = MihomoAPIService(controller: controller, secret: controllerSecret)
+        apiClient = MihomoAPIService(controller: controller, secret: controllerSecret, session: self.controllerURLSession)
     }
 
     func persistEditableSettingsSnapshot() {

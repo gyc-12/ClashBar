@@ -39,7 +39,7 @@ enum GeoUpdateActionState: Equatable {
 @MainActor
 enum SystemTabViewModel {
     static func maintenanceActionEnabled(session: AppViewModel) -> Bool {
-        session.isRemoteTarget || session.processManager.isRunning || session.statusText.lowercased() == "running"
+        session.isRuntimeRunning
     }
 
     static func geoUpdateActionState(for state: GeoUpdateState) -> GeoUpdateActionState {

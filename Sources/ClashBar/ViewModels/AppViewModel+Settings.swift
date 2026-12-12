@@ -81,6 +81,7 @@ extension AppViewModel {
     }
 
     func applyProxyPorts(autoSaved: Bool = false) async {
+        guard self.canEditControllerSettings else { return }
         guard let body = self.validatedPortPatchBody(
             fields: self.proxyPortFields,
             errorMessageKey: "app.settings.error.port_range",
@@ -93,29 +94,27 @@ extension AppViewModel {
     }
 
     func scheduleProxyPortsAutoSaveIfNeeded() {
-        guard !suppressSettingsPersistence else { return }
+        guard self.canEditControllerSettings, !suppressSettingsPersistence else { return }
         guard settingsSyncingKey == nil else { return }
 
-        proxyPortsAutoSaveTask?.cancel()
-        proxyPortsAutoSaveTask = Task { [weak self] in
+        controllerSession.proxyPortsAutoSaveTask?.cancel()
+        let session = self.controllerSessionID
+        controllerSession.proxyPortsAutoSaveTask = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: 750_000_000)
             } catch {
                 return
             }
 
-            guard let self else { return }
-            if Task.isCancelled {
-                return
-            }
-            self.proxyPortsAutoSaveTask = nil
+            guard let self, self.isCurrentControllerSession(session) else { return }
+            self.controllerSession.proxyPortsAutoSaveTask = nil
             await self.applyProxyPorts(autoSaved: true)
         }
     }
 
     func cancelProxyPortsAutoSave() {
-        proxyPortsAutoSaveTask?.cancel()
-        proxyPortsAutoSaveTask = nil
+        controllerSession.proxyPortsAutoSaveTask?.cancel()
+        controllerSession.proxyPortsAutoSaveTask = nil
     }
 
     func syncEditableSettings(from config: ConfigSnapshot) {
@@ -178,24 +177,14 @@ extension AppViewModel {
             tproxyPort: settingsTProxyPort)
     }
 
-    func applyPendingConfigSwitchSettingsOverlayIfNeeded() async {
-        guard let overlay = pendingConfigSwitchOverlaySettings else { return }
-        pendingConfigSwitchOverlaySettings = nil
-        _ = await self.applyEditableSettingsOverlay(
-            overlay,
-            syncingKey: "config-switch-overlay",
-            successMessage: tr("app.settings.overlay_success"))
-    }
-
-    func applyPendingAppLaunchSettingsOverlayIfNeeded(syncSystemProxyPort: Bool = true) async {
-        guard let overlay = pendingAppLaunchOverlaySettings else { return }
+    func applyPendingAppLaunchSettingsOverlayIfNeeded() async {
+        guard !self.isRemoteTarget, let overlay = pendingAppLaunchOverlaySettings else { return }
         guard apiStatus == .healthy else { return }
         pendingAppLaunchOverlaySettings = nil
         _ = await self.applyEditableSettingsOverlay(
             overlay,
             syncingKey: "app-launch-overlay",
-            successMessage: "",
-            syncSystemProxyPort: syncSystemProxyPort)
+            successMessage: "")
     }
 
     func syncEditableSettingsOverlayForCoreBootstrap(
@@ -205,8 +194,8 @@ extension AppViewModel {
         self.deferredEditableSettingsOverlay = (snapshot: overlay, syncingKey: syncingKey)
 
         if await self.applyDeferredEditableSettingsOverlayIfPossible() {
-            self.deferredEditableSettingsOverlayTask?.cancel()
-            self.deferredEditableSettingsOverlayTask = nil
+            self.controllerSession.deferredEditableSettingsOverlayTask?.cancel()
+            self.controllerSession.deferredEditableSettingsOverlayTask = nil
             return
         }
 
@@ -214,8 +203,8 @@ extension AppViewModel {
     }
 
     func cancelDeferredEditableSettingsOverlaySync() {
-        self.deferredEditableSettingsOverlayTask?.cancel()
-        self.deferredEditableSettingsOverlayTask = nil
+        self.controllerSession.deferredEditableSettingsOverlayTask?.cancel()
+        self.controllerSession.deferredEditableSettingsOverlayTask = nil
         self.deferredEditableSettingsOverlay = nil
     }
 
@@ -223,9 +212,9 @@ extension AppViewModel {
     func applyEditableSettingsOverlay(
         _ overlay: EditableSettingsSnapshot,
         syncingKey: String,
-        successMessage: String,
-        syncSystemProxyPort: Bool = true) async -> Bool
+        successMessage: String) async -> Bool
     {
+        let session = self.controllerSessionID
         let fallback = lastSyncedEditableSettings
         let resolvedLogLevel = overlay.logLevel.trimmed.isEmpty
             ? (fallback?.logLevel ?? ConfigLogLevel.info.rawValue)
@@ -266,6 +255,7 @@ extension AppViewModel {
             "log-level": .string(resolvedLogLevel),
         ]
         let tunBody = await self.tunOverlayPatchBody(enabled: overlay.tunEnabled)
+        guard self.isCurrentControllerSession(session) else { return false }
         body["tun"] = .object(tunBody)
         for (key, value) in portBody {
             body[key] = value
@@ -274,7 +264,6 @@ extension AppViewModel {
         return await self.patchConfigBody(
             body,
             syncingKey: syncingKey,
-            successMessage: successMessage,
-            syncSystemProxyPort: syncSystemProxyPort)
+            successMessage: successMessage)
     }
 }

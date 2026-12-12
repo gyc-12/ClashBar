@@ -297,6 +297,7 @@ private struct RemoteMachineEditorView: TranslatingView {
     @State private var secret: String = ""
     @State private var useHTTPS = false
     @State private var testStatus: MachineConnectionStatus?
+    @State private var isSaving = false
     @State private var testTask: Task<Void, Never>?
 
     @FocusState private var isNameFocused: Bool
@@ -413,7 +414,8 @@ private struct RemoteMachineEditorView: TranslatingView {
                 Button(self.tr("ui.machine.save"), action: self.save)
                     .keyboardShortcut(.defaultAction)
                     .appBorderedButtonStyle(prominent: true)
-                    .disabled(!self.isFormValid)
+                    .disabled(!self.isFormValid || self.isSaving ||
+                        (self.mode.machine != nil && self.mode.machine?.id == self.store.activeTargetID && !self.appViewModel.canChangeMachineTarget))
             }
         }
         .onAppear {
@@ -480,11 +482,18 @@ private struct RemoteMachineEditorView: TranslatingView {
 
     private func save() {
         let machine = self.draftMachine
-        if self.mode.machine != nil {
-            self.store.updateMachine(machine)
-        } else {
-            self.store.addMachine(machine)
+        self.isSaving = true
+        Task {
+            let result = await self.appViewModel.saveRemoteMachine(machine)
+            self.isSaving = false
+            switch result {
+            case .saved:
+                self.onComplete()
+            case .blocked:
+                return
+            case let .rebindFailed(reason):
+                self.testStatus = .failed(reason: reason)
+            }
         }
-        self.onComplete()
     }
 }

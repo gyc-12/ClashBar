@@ -19,11 +19,13 @@ extension AppViewModel {
     }
 
     func syncConfigSignatureSnapshotToMonitorBaseline() {
+        self.configDirectoryMutationGeneration &+= 1
         guard self.configDirectoryMonitor != nil else { return }
         self.configFileSignatureSnapshot = Self.configFileSignatureSnapshot(for: self.configService.availableConfigs)
     }
 
     func stopConfigDirectoryMonitoring() {
+        self.configDirectoryMutationGeneration &+= 1
         self.configDirectoryMonitor?.cancel()
         self.configDirectoryMonitor = nil
         self.configDirectoryDebounceTask?.cancel()
@@ -42,12 +44,13 @@ extension AppViewModel {
     }
 
     private func handleConfigDirectoryChangesIfNeeded() async {
-        guard !self.isQuickRuleSaving else {
+        guard self.canChangeMachineTarget else {
             self.scheduleConfigDirectoryRefresh(delayNanoseconds: 500_000_000)
             return
         }
         guard let directoryURL = self.ensureConfigDirectoryAvailable() else { return }
 
+        let mutationGeneration = self.configDirectoryMutationGeneration
         let previousSelectedPath = self.configService.selectedConfig?.path
         let scan = await Task.detached(priority: .utility) {
             let files = ConfigDirectoryManager.scanConfigFiles(in: directoryURL)
@@ -55,7 +58,11 @@ extension AppViewModel {
             return (files, signatures)
         }.value
         guard !Task.isCancelled else { return }
-        guard !self.isQuickRuleSaving else {
+        guard self.configDirectoryMutationGeneration == mutationGeneration else {
+            self.scheduleConfigDirectoryRefresh(delayNanoseconds: 350_000_000)
+            return
+        }
+        guard self.canChangeMachineTarget else {
             self.scheduleConfigDirectoryRefresh(delayNanoseconds: 500_000_000)
             return
         }
@@ -101,8 +108,13 @@ extension AppViewModel {
     }
 
     func acknowledgeQuickRuleConfigWrite(_ config: URL) {
-        let signature = Self.configFileSignatureSnapshot(for: [config])
-        self.configFileSignatureSnapshot[config.lastPathComponent] = signature[config.lastPathComponent]
+        self.configDirectoryMutationGeneration &+= 1
+        if FileManager.default.fileExists(atPath: config.path) {
+            let signature = Self.configFileSignatureSnapshot(for: [config])
+            self.configFileSignatureSnapshot[config.lastPathComponent] = signature[config.lastPathComponent]
+        } else {
+            self.configFileSignatureSnapshot.removeValue(forKey: config.lastPathComponent)
+        }
         self.configDirectoryMonitor?.updateSelectedFile(self.configService.selectedConfig)
     }
 

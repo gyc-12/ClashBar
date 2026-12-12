@@ -65,7 +65,7 @@ struct ProxyGroupDetailView: TranslatingView {
             }
         }
         .font(.app(size: MenuBarLayoutTokens.FontSize.body))
-        .onAppear { self.appViewModel.refreshNativeRuleDocument() }
+        .onAppear { self.appViewModel.scheduleNativeSnapshot() }
     }
 
     @ViewBuilder

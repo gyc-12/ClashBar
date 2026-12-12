@@ -21,31 +21,43 @@ extension AppViewModel {
 
     func refreshRuleProviders() async {
         guard !isRuleProvidersRefreshing else { return }
+        let session = self.controllerSessionID
+        func checkpoint() -> Bool { self.isCurrentControllerSession(session) }
         isRuleProvidersRefreshing = true
-        defer { isRuleProvidersRefreshing = false }
+        defer {
+            if self.controllerSessionID == session { self.isRuleProvidersRefreshing = false }
+        }
 
         do {
-            let summary: ProviderSummary = try await self.clientOrThrow().request(.ruleProviders)
+            guard checkpoint() else { return }
+            let client = try self.clientOrThrow()
+            let summary: ProviderSummary = try await client.request(.ruleProviders)
+            guard checkpoint() else { return }
             let names = summary.providers.keys.sorted()
             _ = await self.updateProvidersSequential(
                 names: names,
                 operation: { name in
-                    try await self.clientOrThrow().requestNoResponse(.updateRuleProvider(name: name))
+                    try await client.requestNoResponse(.updateRuleProvider(name: name))
                 },
                 onError: { name, error in
                     tr("log.providers.rule_update_failed", name, error.localizedDescription)
-                })
+                }, shouldContinue: checkpoint)
         } catch {
+            guard checkpoint() else { return }
             appendLog(level: "error", message: tr("log.providers.fetch_rule_failed", error.localizedDescription))
         }
 
+        guard checkpoint() else { return }
         await self.refreshProvidersAndRules()
     }
 
     func updateProxyProvider(name: String) async {
         guard !self.isQuickRuleSaving, !providerUpdating.contains(name) else { return }
+        let session = self.controllerSessionID
         providerUpdating.insert(name)
-        defer { providerUpdating.remove(name) }
+        defer {
+            if self.controllerSessionID == session { providerUpdating.remove(name) }
+        }
 
         await self.runSingleProviderUpdate(
             actionName: tr("log.action_name.update_proxy_provider", name),
@@ -78,15 +90,15 @@ extension AppViewModel {
         self.cancelProviderRefresh(reason: "superseded")
         providerRefreshGeneration += 1
         let generation = providerRefreshGeneration
-        providerRefreshTask = Task { [weak self] in
+        controllerSession.providerRefreshTask = Task { [weak self] in
             await self?.runProviderRefreshInBackground(trigger: trigger, generation: generation)
         }
     }
 
     func cancelProviderRefresh(reason: String) {
-        guard providerRefreshTask != nil else { return }
-        providerRefreshTask?.cancel()
-        providerRefreshTask = nil
+        guard controllerSession.providerRefreshTask != nil else { return }
+        controllerSession.providerRefreshTask?.cancel()
+        controllerSession.providerRefreshTask = nil
         let localizedReason = self.providerRefreshCancelReason(reason)
         self.updateProviderRefreshStatus(
             ProviderRefreshStatusUpdate(
@@ -99,28 +111,27 @@ extension AppViewModel {
     }
 
     private func runProviderRefreshInBackground(trigger: ProviderRefreshTrigger, generation: Int) async {
+        let session = self.controllerSessionID
         func checkpoint() -> Bool {
-            if Task.isCancelled || generation != providerRefreshGeneration {
-                self.updateProviderRefreshStatus(
-                    ProviderRefreshStatusUpdate(
-                        phase: .cancelled,
-                        trigger: trigger,
-                        progressDone: providerRefreshStatus.progressDone,
-                        progressTotal: providerRefreshStatus.progressTotal,
-                        message: tr("app.provider_refresh.cancelled"),
-                        generation: generation))
-                return false
-            }
-            return true
+            self.isCurrentControllerSession(session) && generation == self.providerRefreshGeneration
         }
-
         guard checkpoint() else { return }
+        let client: MihomoAPIService
+        do {
+            client = try self.clientOrThrow()
+        } catch {
+            self.updateProviderRefreshStatus(ProviderRefreshStatusUpdate(
+                phase: .failed, trigger: trigger, progressDone: 0, progressTotal: 0,
+                message: error.localizedDescription, generation: generation))
+            self.controllerSession.providerRefreshTask = nil
+            return
+        }
 
         func fetchProviderSummary(_ endpoint: Endpoint, onError: (Error) -> String) async -> ProviderSummary {
             do {
-                let client = try self.clientOrThrow()
                 return try await client.request(endpoint)
             } catch {
+                guard checkpoint() else { return ProviderSummary(providers: [:]) }
                 appendLog(level: "error", message: onError(error))
                 return ProviderSummary(providers: [:])
             }
@@ -129,10 +140,12 @@ extension AppViewModel {
         let proxyProviders = await fetchProviderSummary(.proxyProviders) {
             tr("log.providers.fetch_proxy_failed", $0.localizedDescription)
         }
+        guard checkpoint() else { return }
         let ruleProviders = await fetchProviderSummary(.ruleProviders) {
             tr("log.providers.fetch_rule_failed", $0.localizedDescription)
         }
 
+        guard checkpoint() else { return }
         let proxyNames = proxyProviders.providers.keys.sorted()
         let ruleNames = ruleProviders.providers.keys.sorted()
         let total = proxyNames.count + ruleNames.count
@@ -156,7 +169,7 @@ extension AppViewModel {
         let proxyResult = await self.updateProvidersSequential(
             names: proxyNames,
             operation: { name in
-                try await self.clientOrThrow().requestNoResponse(.updateProxyProvider(name: name))
+                try await client.requestNoResponse(.updateProxyProvider(name: name))
             },
             onError: { name, error in
                 tr("log.providers.proxy_update_failed", name, error.localizedDescription)
@@ -167,12 +180,12 @@ extension AppViewModel {
                 publishUpdatingProgress()
             })
         failed += proxyResult.failed
-        guard proxyResult.completed else { return }
+        guard proxyResult.completed, checkpoint() else { return }
 
         let ruleResult = await self.updateProvidersSequential(
             names: ruleNames,
             operation: { name in
-                try await self.clientOrThrow().requestNoResponse(.updateRuleProvider(name: name))
+                try await client.requestNoResponse(.updateRuleProvider(name: name))
             },
             onError: { name, error in
                 tr("log.providers.rule_update_failed", name, error.localizedDescription)
@@ -183,7 +196,7 @@ extension AppViewModel {
                 publishUpdatingProgress()
             })
         failed += ruleResult.failed
-        guard ruleResult.completed else { return }
+        guard ruleResult.completed, checkpoint() else { return }
 
         let resultPhase: ProviderRefreshPhase = failed == 0 ? .succeeded : .failed
         let resultMessage = failed == 0
@@ -197,7 +210,7 @@ extension AppViewModel {
                 progressTotal: total,
                 message: resultMessage,
                 generation: generation))
-        providerRefreshTask = nil
+        controllerSession.providerRefreshTask = nil
     }
 
     private func updateProviderRefreshStatus(_ update: ProviderRefreshStatusUpdate) {
@@ -211,12 +224,12 @@ extension AppViewModel {
             updatedAt: Date())
     }
 
-    func refreshProvidersAndRules() async {
+    func refreshProvidersAndRules(includeProxyProviders: Bool = true) async {
         guard !self.isProxyProviderSaving else { return }
         let generation = self.proxyProviderPresentationGeneration
         await runRefresh {
             let client = try self.clientOrThrow()
-            async let proxyProvidersTask: ProviderSummary = client.request(.proxyProviders)
+            async let proxyProvidersTask: ProviderSummary? = includeProxyProviders ? client.request(.proxyProviders) : nil
             async let ruleProvidersTask: ProviderSummary = client.request(.ruleProviders)
             async let rulesTask: RulesSummary = client.request(.rules)
 
@@ -226,7 +239,9 @@ extension AppViewModel {
                 rulesTask)
 
             guard !Task.isCancelled, !self.isProxyProviderSaving, generation == self.proxyProviderPresentationGeneration else { return }
-            self.publishRuntimeProxyProviders(self.visibleRuntimeProviders(proxyProviders.providers))
+            if let proxyProviders {
+                self.publishRuntimeProxyProviders(self.visibleRuntimeProviders(proxyProviders.providers))
+            }
             self.ruleProviders = ruleProviders.providers
             self.ruleItems = rules.rules
             self.providerRuleCount = ruleProviders.providers.count
@@ -238,21 +253,23 @@ extension AppViewModel {
         names: [String],
         operation: (String) async throws -> Void,
         onError: (String, Error) -> String,
-        shouldContinue: (() -> Bool)? = nil,
+        shouldContinue: () -> Bool,
         onStep: (() -> Void)? = nil) async -> (completed: Bool, failed: Int)
     {
         var failed = 0
         for name in names {
-            if let shouldContinue, !shouldContinue() {
+            if !shouldContinue() {
                 return (completed: false, failed: failed)
             }
 
             do {
                 try await operation(name)
             } catch {
+                guard shouldContinue() else { return (false, failed) }
                 failed += 1
                 appendLog(level: "error", message: onError(name, error))
             }
+            guard shouldContinue() else { return (false, failed) }
             onStep?()
         }
         return (completed: true, failed: failed)
@@ -276,8 +293,11 @@ extension AppViewModel {
     }
 
     private func runSingleProviderUpdate(actionName: String, operation: @escaping () async throws -> Void) async {
+        let session = self.controllerSessionID
         await runNoResponseAction(actionName) {
+            guard self.isCurrentControllerSession(session) else { return }
             try await operation()
+            guard self.isCurrentControllerSession(session) else { return }
             await self.refreshProvidersAndRules()
         }
     }

@@ -68,10 +68,8 @@ final class AppCommandsState: ObservableObject {
             session.$uiLanguage.map { _ in () }.eraseToAnyPublisher(),
             session.$isTunEnabled.map { _ in () }.eraseToAnyPublisher(),
             session.$isTunSyncing.map { _ in () }.eraseToAnyPublisher(),
-            session.$statusText.map { _ in () }.eraseToAnyPublisher(),
+            session.$lifecycle.map { _ in () }.eraseToAnyPublisher(),
             session.$apiStatus.map { _ in () }.eraseToAnyPublisher(),
-            session.$coreActionState.map { _ in () }.eraseToAnyPublisher(),
-            session.$isQuickRuleSaving.map { _ in () }.eraseToAnyPublisher(),
             remoteStore.$activeTargetID.map { _ in () }.eraseToAnyPublisher(),
             remoteStore.$machines.map { _ in () }.eraseToAnyPublisher(),
         ]

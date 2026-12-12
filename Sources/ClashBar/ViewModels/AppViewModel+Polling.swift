@@ -4,7 +4,6 @@ import Foundation
 extension AppViewModel {
     func startPolling() {
         self.teardownStreams()
-        self.ensurePeriodicTasksForCurrentVisibility()
         self.updateDataAcquisitionPolicy()
     }
 
@@ -14,58 +13,25 @@ extension AppViewModel {
     }
 
     private func teardownStreams() {
-        mediumFrequencyTask?.cancel()
-        lowFrequencyTask?.cancel()
+        acquisition.stopPolling()
         for kind in StreamKind.allCases {
             cancelStream(kind)
         }
-        mediumFrequencyTask = nil
-        lowFrequencyTask = nil
         currentConnectionsStreamIntervalMilliseconds = nil
     }
 
-    private func startPeriodicTask(
-        intervalProvider: @escaping (AppViewModel) -> UInt64,
-        operation: @escaping (AppViewModel) async -> Void) -> Task<Void, Never>
-    {
-        Task { [weak self] in
-            guard let self else { return }
-            while !Task.isCancelled {
-                await operation(self)
-                do {
-                    let interval = max(1_000_000_000, intervalProvider(self))
-                    try await Task.sleep(nanoseconds: interval)
-                } catch {
-                    return
-                }
-            }
-        }
-    }
-
-    private func ensurePeriodicTasksForCurrentVisibility() {
-        guard isPanelPresented else {
-            mediumFrequencyTask?.cancel()
-            mediumFrequencyTask = nil
-            lowFrequencyTask?.cancel()
-            lowFrequencyTask = nil
-            return
-        }
-        if mediumFrequencyTask == nil {
-            mediumFrequencyTask = self.startPeriodicTask(
-                intervalProvider: { $0.mediumFrequencyIntervalNanoseconds },
-                operation: { await $0.refreshMediumFrequency() })
-        }
-        if lowFrequencyTask == nil {
-            lowFrequencyTask = self.startPeriodicTask(
-                intervalProvider: { $0.lowFrequencyIntervalNanoseconds },
-                operation: { await $0.refreshLowFrequency() })
-        }
+    private var canAcquireControllerData: Bool {
+        guard !isConfiguringConnectionTarget else { return false }
+        return isRemoteTarget || (processManager.isRunning && lifecycle.phase != .connecting)
     }
 
     func refreshFromAPI(includeSlowCalls: Bool) async {
+        guard canAcquireControllerData else { return }
+        let session = self.controllerSessionID
         await self.refreshHighFrequency()
+        guard self.isCurrentControllerSession(session) else { return }
         await self.refreshMediumFrequency()
-        if includeSlowCalls {
+        if includeSlowCalls, self.isCurrentControllerSession(session) {
             await self.refreshLowFrequency()
         }
     }
@@ -78,6 +44,7 @@ extension AppViewModel {
         guard isPanelPresented != presented else { return }
         isPanelPresented = presented
         if !presented {
+            activatedTabRefreshGeneration += 1
             cancelProxyPortsAutoSave()
             self.resetTrafficTotalsForHiddenPanel()
             self.releasePanelCachedData()
@@ -151,10 +118,8 @@ extension AppViewModel {
     }
 
     func updateDataAcquisitionPolicy() {
-        guard self.isRemoteTarget || self.processManager.isRunning else {
-            self.ensurePeriodicTasksForCurrentVisibility()
-            mediumFrequencyIntervalNanoseconds = foregroundMediumFrequencyIntervalNanoseconds
-            lowFrequencyIntervalNanoseconds = foregroundLowFrequencyPrimaryTabsIntervalNanoseconds
+        guard canAcquireControllerData else {
+            self.teardownStreams()
             return
         }
 
@@ -162,14 +127,18 @@ extension AppViewModel {
             panelPresented: isPanelPresented,
             activeTab: activeMenuTab)
 
-        mediumFrequencyIntervalNanoseconds = policy.mediumFrequencyIntervalNanoseconds
-        lowFrequencyIntervalNanoseconds = policy.lowFrequencyIntervalNanoseconds
-        self.ensurePeriodicTasksForCurrentVisibility()
+        acquisition.updatePolling(policy: policy, presented: isPanelPresented, medium: { [weak self] in
+            guard let self, self.canAcquireControllerData else { return }
+            await self.refreshMediumFrequency()
+        }, low: { [weak self] in
+            guard let self, self.canAcquireControllerData else { return }
+            await self.refreshLowFrequency()
+        })
         self.applyStreamPolicy(policy)
     }
 
     func refreshForActivatedTab(_ tab: RootTab, generation: Int? = nil) async {
-        guard self.isRemoteTarget || self.processManager.isRunning else { return }
+        guard canAcquireControllerData else { return }
 
         func shouldContinueRefresh() -> Bool {
             guard let generation else { return true }
@@ -183,7 +152,7 @@ extension AppViewModel {
             await self.refreshMediumFrequency()
             guard shouldContinueRefresh() else { return }
             if proxyProvidersDetail.isEmpty || ruleItems.isEmpty {
-                await refreshProvidersAndRules()
+                await refreshProvidersAndRules(includeProxyProviders: false)
             }
         case .rules:
             await refreshProvidersAndRules()
@@ -245,13 +214,20 @@ extension AppViewModel {
     }
 
     func fetchRuntimeConfigSnapshot() async throws -> ConfigSnapshot {
+        let session = self.controllerSessionID
         let client = try clientOrThrow()
         let config: ConfigSnapshot = try await client.request(.getConfigs)
+        guard self.isCurrentControllerSession(session) else { throw CancellationError() }
         self.applyRuntimeConfigSnapshot(config)
         return config
     }
 
     private func applyRuntimeConfigSnapshot(_ config: ConfigSnapshot) {
+        if case let .remote(machine) = self.remoteMachineStore.activeTarget, self.lastSyncedEditableSettings == nil {
+            self.lifecycle.phase = .idle
+            if self.apiStatus == .failed { self.apiStatus = .degraded }
+            self.remoteMachineStore.machineStatuses[machine.id] = .connected(version: self.version)
+        }
         self.runtimeFindProcessMode = config.findProcessMode?.trimmed.lowercased()
         let remoteMode = normalizeMode(config.mode)
         if let remoteMode {
@@ -286,6 +262,7 @@ extension AppViewModel {
 
     func clearProxyPresentation() {
         self.proxyProviderPresentationGeneration &+= 1
+        acquisition.invalidateFrames(collector: trafficStatisticsCollector)
         self.connectionsStore.resetSession()
         proxyGroups = []
         proxyLatencyHistory = [:]
@@ -323,6 +300,7 @@ extension AppViewModel {
     }
 
     private func releasePanelCachedData() {
+        acquisition.invalidateFrames(collector: trafficStatisticsCollector)
         connectionsStore.releaseActiveSnapshot()
 
         memory = MemorySnapshot(inuse: 0)
@@ -503,6 +481,7 @@ extension AppViewModel {
     }
 
     func refreshConnections() async {
+        guard canAcquireControllerData else { return }
         let policy = self.desiredDataAcquisitionPolicy(panelPresented: isPanelPresented, activeTab: activeMenuTab)
         guard policy.enableConnectionsStream else {
             cancelStream(.connections)
@@ -512,23 +491,27 @@ extension AppViewModel {
     }
 
     func refreshSystemProxyStatus() async {
-        guard self.hasSystemProxyOpenIntent else {
-            self.resetSystemProxyObservedState()
+        guard !self.isProxySyncing else { return }
+        guard let target = self.managedProxyTarget else {
+            self.isSystemProxyEnabled = false
+            self.systemProxyActiveDisplay = nil
+            if !self.hasSystemProxyOpenIntent { self.resetSystemProxyObservedState() }
             return
         }
 
         do {
-            let enabled = try await readSystemProxyEnabledState()
+            let enabled = try await self.isSystemProxyConfigured(host: target.host, ports: target.ports)
+            guard target == self.managedProxyTarget, !self.isProxySyncing, !Task.isCancelled else { return }
             isSystemProxyEnabled = enabled
-            if enabled {
-                systemProxyActiveDisplay = try await readSystemProxyActiveDisplay()
-            } else {
-                systemProxyActiveDisplay = nil
+            guard enabled else {
+                self.managedProxyTarget = nil
+                self.systemProxyActiveDisplay = nil
+                self.forgetSystemProxyRecovery()
+                return
             }
+            systemProxyActiveDisplay = self.buildSystemProxyDisplayString(host: target.host, ports: target.ports)
             await self.refreshSystemProxyExceptionsFromSystemIfPossible()
             await self.refreshSystemProxyHelperRuntimeSnapshot()
-            self.systemProxyHelperFailureReason = nil
-            self.systemProxyHelperFailureMessage = nil
         } catch {
             appendLog(level: "error", message: tr("log.system_proxy.read_failed", systemProxyErrorMessage(error)))
             await self.refreshSystemProxyHelperStatus()
@@ -577,15 +560,25 @@ extension AppViewModel {
 
 extension AppViewModel {
     func runRefresh(_ block: () async throws -> Void) async {
+        let generation = self.proxyProviderPresentationGeneration
+        func isCurrent() -> Bool {
+            !Task.isCancelled && generation == self.proxyProviderPresentationGeneration && !self.isProxyProviderSaving
+        }
+        guard isCurrent() else { return }
         do {
             self.ensureAPIClient()
             try await block()
+            guard isCurrent() else { return }
+            guard !self.isRemoteTarget || self.lastSyncedEditableSettings != nil else { return }
             if self.apiStatus != .healthy {
                 self.apiStatus = .healthy
             }
             self.lastAPIRefreshErrorFingerprint = nil
         } catch {
-            if self.apiStatus != .degraded {
+            guard isCurrent(), !(error is CancellationError), (error as? URLError)?.code != .cancelled else { return }
+            if self.isRemoteTarget, self.lastSyncedEditableSettings == nil {
+                self.apiStatus = .failed
+            } else if self.apiStatus != .degraded {
                 self.apiStatus = .degraded
             }
             let fingerprint = "\(String(reflecting: type(of: error))):\(error.localizedDescription)"
@@ -596,11 +589,15 @@ extension AppViewModel {
     }
 
     func runNoResponseAction(_ name: String, operation: () async throws -> Void) async {
+        let session = self.controllerSessionID
+        guard !Task.isCancelled else { return }
         do {
             ensureAPIClient()
             try await operation()
+            guard self.isCurrentControllerSession(session) else { return }
             appendLog(level: "info", message: tr("log.action.success", name))
         } catch {
+            guard self.isCurrentControllerSession(session) else { return }
             appendLog(level: "error", message: tr("log.action.failed", name, error.localizedDescription))
         }
     }

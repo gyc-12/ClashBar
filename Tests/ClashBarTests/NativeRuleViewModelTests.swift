@@ -30,6 +30,7 @@ struct NativeRuleTestEnvironment {
     let model: AppViewModel
     let config: URL
     init(realCoreBinary: String? = nil, coreOverride: (any MihomoControlling)? = nil, defaults: UserDefaults? = nil,
+         systemProxy: any SystemProxyServicing = SystemProxyService(),
          session: URLSession = URLSession(configuration: .ephemeral)) throws {
         self.home = FileManager.default.temporaryDirectory.appendingPathComponent("native-rule-ui-\(UUID().uuidString)")
         let working = WorkingDirectoryManager(homeDirectory: self.home)
@@ -50,7 +51,7 @@ struct NativeRuleTestEnvironment {
         ).write(to: self.config)
         let configService = ConfigService(
             configManager: ConfigDirectoryManager(workingDirectoryManager: working),
-            configImportService: ConfigImportService())
+            configImportService: ConfigImportService(downloadSession: session))
         configService.setConfigDirectory(working.configDirectoryURL)
         configService.selectConfig(self.config)
         self.defaults = defaults ?? UserDefaults(suiteName: "clashbar.native-rule-tests.\(UUID().uuidString)")!
@@ -68,14 +69,14 @@ struct NativeRuleTestEnvironment {
         }
         let dependencies = AppDependencies(
             processManager: core, configService: configService,
-            systemProxyService: SystemProxyService(), tunPermissionService: TunPermissionService(),
+            systemProxyService: systemProxy, tunPermissionService: TunPermissionService(),
             launchAtLoginService: AppLaunchService(), workingDirectoryManager: working,
             networkReachabilityMonitor: NetworkReachabilityMonitor(), ssidMonitorService: SSIDMonitorService(),
             remoteMachineStore: RemoteMachineStore(session: session, defaults: self.defaults),
             proxyGroupIconCache: ProxyGroupIconCache(iconDirectory: working.iconDirectoryURL, session: session),
             clashbarLogStore: AppLogStore(logFileURL: working.logsDirectoryURL.appendingPathComponent("app.log")),
             mihomoLogStore: AppLogStore(logFileURL: working.logsDirectoryURL.appendingPathComponent("core.log")))
-        self.model = AppViewModel(dependencies: dependencies, defaults: self.defaults)
+        self.model = AppViewModel(dependencies: dependencies, defaults: self.defaults, controllerURLSession: session)
         self.model.selectedConfigName = self.config.lastPathComponent
         self.model.refreshNativeRuleDocument()
     }
@@ -171,5 +172,37 @@ struct NativeRuleViewModelTests {
         host.cacheDisplay(in: host.bounds, to: bitmap)
         let png = try #require(bitmap.representation(using: .png, properties: [:]))
         try png.write(to: path)
+    }
+}
+
+extension NativeRuleViewModelTests {
+    @Test func nativeSnapshotReusesBytesAndDiscardsStaleSelection() async throws {
+        let env = try NativeRuleTestEnvironment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        await model.scheduleNativeSnapshot()?.value
+        let first = try #require(model.presentedSnapshotID)
+        await model.scheduleNativeSnapshot()?.value
+        #expect(model.presentedSnapshotID == first)
+        let old = try #require(model.nativeRuleDocument)
+        let bytes = Data("dns: {enable: true, ipv6: true}\nsniffer: {enable: true}\nrules: ['MATCH,DIRECT']\n".utf8)
+        try bytes.write(to: env.config)
+        await model.scheduleNativeSnapshot()?.value
+        #expect(model.presentedSnapshotID != first)
+        #expect(model.nativeRuleDocument?.originalData == bytes && model.nativeProxyProviderDocument?.data == bytes)
+        #expect(model.nativeDNSSnapshot?.dnsIPv6 == true && model.nativeSnifferSnapshot?.settings.enable == true)
+        do {
+            _ = try model.nativeRuleService.prepare(document: old, entry: old.entries[0], raw: "MATCH,DIRECT", isCustom: false)
+            Issue.record("Accepted stale edit")
+        } catch QuickRuleError.contextChanged {}
+        let other = env.config.deletingLastPathComponent().appendingPathComponent("other.yaml")
+        try old.originalData.write(to: other)
+        model.reloadConfigFileList()
+        let stale = model.scheduleNativeSnapshot()
+        model.commitSelection(other)
+        await stale?.value
+        await model.nativeSnapshotTask?.value
+        #expect(model.nativeRuleDocument?.configURL.lastPathComponent == "other.yaml")
+        #expect(model.nativeRuleDocument?.originalData == old.originalData)
     }
 }

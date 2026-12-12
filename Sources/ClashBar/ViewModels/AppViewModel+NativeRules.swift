@@ -79,38 +79,82 @@ extension AppViewModel {
             == document.configURL.resolvingSymlinksInPath().standardizedFileURL
     }
 
+    @discardableResult
+    func scheduleNativeSnapshot() -> Task<Void, Never>? {
+        nativeSnapshotTask?.cancel()
+        guard !isRemoteTarget, let url = configService.selectedConfig else {
+            clearNativeSnapshot()
+            return nil
+        }
+        if presentedSnapshotURL != url { clearNativeSnapshot() }
+        let cache = nativeSnapshotCache
+        let service = nativeRuleService
+        let task = Task { [weak self] in
+            do {
+                let snapshot = try await cache.read(url: url, service: service)
+                guard let self, !Task.isCancelled, !self.isRemoteTarget, self.configService.selectedConfig == url else { return }
+                self.publishNativeSnapshot(snapshot)
+            } catch {
+                guard let self, !Task.isCancelled, !self.isRemoteTarget, self.configService.selectedConfig == url else { return }
+                self.clearNativeSnapshot(error)
+            }
+        }
+        nativeSnapshotTask = task
+        return task
+    }
+
+    /// Synchronous edit boundaries require the exact on-disk version before returning to the caller.
     func refreshNativeRuleDocument() {
-        self.refreshNativeProxyProviderDocument()
-        guard !self.isRemoteTarget, let url = self.configService.selectedConfig else {
-            self.nativeRuleDocument = nil
-            self.nativeRuleDocumentError = nil
-            self.nativeSnifferSnapshot = nil
-            self.nativeDNSSnapshot = nil
-            return
-        }
-        self.nativeSnifferSnapshot = try? NativeSnifferSettingsService().read(configURL: url)
-        self.nativeDNSSnapshot = try? NativeDNSSettingsService().read(configURL: url)
+        nativeSnapshotTask?.cancel()
+        guard !isRemoteTarget, let url = configService.selectedConfig else { return clearNativeSnapshot() }
         do {
-            self.nativeRuleDocument = try self.nativeRuleService.read(configURL: url)
-            self.nativeRuleDocumentError = nil
-        } catch {
-            self.nativeRuleDocument = nil
-            self.nativeRuleDocumentError = self.quickRuleErrorText(error)
-        }
+            let data = try Data(contentsOf: url)
+            if nativeRuleDocument?.configURL == url, nativeRuleDocument?.originalData == data,
+               nativeProxyProviderDocument?.configURL == url, nativeProxyProviderDocument?.data == data { return }
+            publishNativeSnapshot(try NativeConfigSnapshot(url: url, data: data, service: nativeRuleService))
+        } catch { clearNativeSnapshot(error) }
+    }
+
+    private func clearNativeSnapshot(_ error: Error? = nil) {
+        presentedSnapshotID = nil
+        presentedSnapshotURL = nil
+        nativeRuleDocument = nil
+        nativeProxyProviderDocument = nil
+        nativeProxyProviderNotice = nil
+        nativeSnifferSnapshot = nil
+        nativeDNSSnapshot = nil
+        nativeRuleDocumentError = error.map(quickRuleErrorText)
+        nativeProxyProviderError = error.map(proxyProviderErrorText)
+    }
+
+    private func publishNativeSnapshot(_ snapshot: NativeConfigSnapshot) {
+        guard presentedSnapshotID != snapshot.id else { return }
+        presentedSnapshotID = snapshot.id
+        presentedSnapshotURL = snapshot.url
+        if let current = nativeProxyProviderDocument, current.configURL != snapshot.url { nativeProxyProviderNotice = nil }
+        nativeDNSSnapshot = snapshot.dns
+        nativeSnifferSnapshot = snapshot.sniffer
+        nativeRuleDocument = try? snapshot.rules.get()
+        nativeProxyProviderDocument = try? snapshot.providers.get()
+        if case let .failure(error) = snapshot.rules { nativeRuleDocumentError = quickRuleErrorText(error) }
+        else { nativeRuleDocumentError = nil }
+        if case let .failure(error) = snapshot.providers { nativeProxyProviderError = proxyProviderErrorText(error) }
+        else { nativeProxyProviderError = nil }
+        nativeHealthcheckCache = NativeHealthcheckCache(documentRevision: nativeRuleDocumentRevision, settings: snapshot.healthchecks)
     }
 
     func applyNativeDNSIPv6(_ enabled: Bool) async {
-        guard !self.isRemoteTarget, !self.isQuickRuleSaving, !self.isCoreSettingSyncing, !self.isTunSyncing,
+        guard self.canBeginNativeWrite,
               self.configService.selectedConfig != nil else { return }
         self.refreshNativeRuleDocument()
         guard let snapshot = self.nativeDNSSnapshot, snapshot.dnsIPv6 != enabled else { return }
-        self.isQuickRuleSaving = true
+        self.lifecycle.writer = .dns
         self.isNativeDNSSaving = true
         self.settingsErrorMessage = nil
         self.settingsSavedMessage = nil
         defer {
             self.isNativeDNSSaving = false
-            self.isQuickRuleSaving = false
+            self.lifecycle.writer = nil
             self.refreshNativeRuleDocument()
         }
         do {
@@ -125,10 +169,10 @@ extension AppViewModel {
     }
 
     func saveNativeSniffer(_ draft: NativeSnifferSettings, snapshot: NativeSnifferSnapshot) async throws {
-        guard !isRemoteTarget, !isQuickRuleSaving, !isCoreActionProcessing, !isCoreSettingSyncing, !isTunSyncing,
+        guard canBeginNativeWrite,
               isSelectedRoutingConfig(snapshot.configURL) else { throw QuickRuleError.contextChanged }
-        isQuickRuleSaving = true
-        defer { isQuickRuleSaving = false; refreshNativeRuleDocument() }
+        lifecycle.writer = .sniffer
+        defer { lifecycle.writer = nil; refreshNativeRuleDocument() }
         let edit = try NativeSnifferSettingsService().prepare(draft, snapshot: snapshot)
         if edit.hasChanges { _ = try await commitNativeSettingsEdit(edit) }
     }
@@ -182,10 +226,10 @@ extension AppViewModel {
         guard self.canEditQuickRules, !self.isCoreSettingSyncing, !self.isTunSyncing,
             self.isSelectedRoutingConfig(document.configURL)
         else { throw QuickRuleError.contextChanged }
-        self.isQuickRuleSaving = true
+        self.lifecycle.writer = .rules
         self.nativeRuleSavingIndex = entry.index
         defer {
-            self.isQuickRuleSaving = false
+            self.lifecycle.writer = nil
             self.nativeRuleSavingIndex = nil
             self.refreshNativeRuleDocument()
         }
