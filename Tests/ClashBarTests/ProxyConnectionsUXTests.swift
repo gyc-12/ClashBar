@@ -110,6 +110,99 @@ struct ProxyConnectionsUXTests {
         try #require(TestController.state.withLock { $0.held != nil })
     }
 
+    @Test func panelSafetyTargetChangePreservesDiskHistoryAndExplicitClearStillErasesIt() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let app = try #require(model.clashbarLogStore)
+        let core = try #require(model.mihomoLogStore)
+        let machine = RemoteMachine(name: "New", host: "new.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        model.appendLog(level: "info", message: "old-app-marker")
+        model.appendMihomoLog(level: "info", message: "old-buffered-marker")
+        await model.switchToMachineTarget(.remote(machine))
+        #expect(model.isRemoteTarget && model.pendingMihomoLogs.isEmpty)
+        #expect(!model.errorLogs.contains { $0.message.hasPrefix("old-") })
+        app.flush(); core.flush()
+        #expect(try String(contentsOf: app.logFileURL, encoding: .utf8).contains("old-app-marker"))
+        #expect(try String(contentsOf: core.logFileURL, encoding: .utf8).contains("old-buffered-marker"))
+        model.clearAllLogs()
+        app.flush(); core.flush()
+        #expect(try Data(contentsOf: app.logFileURL).isEmpty)
+        #expect(try Data(contentsOf: core.logFileURL).isEmpty)
+    }
+
+    @Test(arguments: [false, true], [200, 500])
+    func panelSafetyIgnoresOldMaintenanceResponses(geo: Bool, status: Int) async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "New", host: "new.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        TestController.reply(.hold, to: geo ? "POST /upgrade/geo" : "POST /upgrade")
+        let request = Task {
+            if geo { await model.upgradeGeo() } else { await model.upgradeCore() }
+        }
+        try await waitForHeldRequest()
+        await model.switchToMachineTarget(.remote(machine))
+        #expect(model.isRemoteTarget && model.coreUpgradeState == .idle && model.geoUpdateState == .idle)
+        // The incoming device may already be busy when the old device finally responds.
+        model.version = "new-version"
+        model.coreUpgradeState = .running
+        model.geoUpdateState = .updating
+        let count = model.errorLogs.count
+        let body = Data(#"{"message":"already using latest version v99.1.2"}"#.utf8)
+        TestController.releaseHeldRequest(status: status, data: body)
+        await request.value
+        #expect(model.coreUpgradeState == .running && model.geoUpdateState == .updating)
+        #expect(model.version == "new-version" && model.errorLogs.count == count)
+        #expect(model.coreUpgradeFeedbackClearTask == nil && model.geoUpdateFeedbackClearTask == nil)
+    }
+
+    @Test func panelSafetyCancelsDeferredVersionReadAtTargetChange() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let machine = RemoteMachine(name: "New", host: "new.invalid")
+        model.remoteMachineStore.addMachine(machine)
+        TestController.reply(.http(200, Data(#"{"status":"ok"}"#.utf8)), to: "POST /upgrade")
+        await model.upgradeCore()
+        let pending = try #require(model.controllerSession.coreVersionRefreshTask)
+        #expect(model.coreUpgradeState == .succeeded)
+        await model.switchToMachineTarget(.remote(machine))
+        await pending.value
+        #expect(model.isRemoteTarget && pending.isCancelled)
+        #expect(model.controllerSession.coreVersionRefreshTask == nil && model.coreUpgradeFeedbackClearTask == nil)
+        #expect(model.coreUpgradeState == .idle)
+    }
+
+    @Test(arguments: [false, true])
+    func panelSafetyLogsFilterBeforeDisplayLimit(paused: Bool) {
+        let vm = LogsViewModel()
+        let recent = (0..<120).map { AppErrorLogEntry(source: .mihomo, level: "INFO", message: "record \($0)") }
+        let older = AppErrorLogEntry(source: .clashbar, level: "ERROR", message: "older record")
+        let snapshot = recent + [older]
+        if paused { vm.togglePause(currentLogs: snapshot) }
+        func update() {
+            vm.updateVisibleLogs(from: paused ? [] : snapshot, searchTextContent: { $0.message },
+                                 normalizedLevel: { $0 }, levelFilter: { $0 == "ERROR" ? .error : .info })
+        }
+        vm.searchText = "record"
+        update()
+        #expect(vm.matchingLogs.count == 121 && vm.visibleLogs == recent)
+        vm.selectedSources = [.clashbar]
+        vm.selectedLevels = [.error]
+        vm.searchText = "  OLDER  "
+        update()
+        #expect(vm.visibleLogs == [older] && vm.matchingLogs == [older])
+        vm.selectedLevels = [.info]
+        update()
+        #expect(vm.matchingLogs.isEmpty)
+        vm.resetFilters()
+        update()
+        #expect(vm.matchingLogs == snapshot && vm.visibleLogs.count == 120)
+    }
+
     @Test(arguments: [false, true])
     func providerLoopStopsAtTargetChange(rulesOnly: Bool) async throws {
         let env = try environment()
@@ -1126,33 +1219,160 @@ extension ProxyConnectionsUXTests {
         #expect(model.isSelectedRoutingConfig(latest) && model.activeConfigURL == model.canonicalProviderPath(latest))
         #expect(model.defaults.string(forKey: model.selectedConfigKey) == latest.lastPathComponent)
         #expect(model.lifecycle.pendingSelection == nil && !model.isCoreActionProcessing)
-        try await model.deleteConfirmedConfig(named: latest.lastPathComponent)
+        let calls = TestController.calls
+        try await model.performConfigDeletion(named: latest.lastPathComponent) { choices in
+            #expect(choices.map(\.lastPathComponent) == [first.lastPathComponent, env.config.lastPathComponent])
+            return .cancel
+        } offerRecovery: { _ in Issue.record("Unexpected recovery"); return false }
+        #expect(model.isSelectedRoutingConfig(latest) && FileManager.default.fileExists(atPath: latest.path))
+        #expect(TestController.calls == calls)
+        // Explicitly choose the second item, not the first in filename order.
+        try await model.performConfigDeletion(named: latest.lastPathComponent) { _ in
+            .handover(env.config)
+        } offerRecovery: { _ in Issue.record("Unexpected recovery"); return false }
         #expect(!FileManager.default.fileExists(atPath: latest.path))
-        #expect(model.isSelectedRoutingConfig(first) && model.activeConfigURL == model.canonicalProviderPath(first))
+        #expect(model.isSelectedRoutingConfig(env.config) && model.activeConfigURL == model.canonicalProviderPath(env.config))
     }
 
-    @Test func failedHandoverProtectsRunningFileAndClearsStoppedSession() async throws {
+    @Test(arguments: [false, true])
+    func failedHandoverProtectsRunningFileAndClearsStoppedSession(recover: Bool) async throws {
         let core = RuntimeTestCore()
         let env = try environment(core: core)
         let model = env.model
         defer { model.cancelOwnedTasks(); env.clean() }
         model.defaults.set(env.config.path, forKey: model.lastSuccessfulConfigPathKey)
         model.rememberAppliedProviderConfig(url: env.config, data: try Data(contentsOf: env.config))
-        await #expect(throws: NSError.self) { try await model.deleteConfirmedConfig(named: env.config.lastPathComponent) }
+        let source = RemoteConfigSubscription(urlString: "https://feed.invalid/profile")
+        model.remoteConfigSubscriptions[env.config.lastPathComponent] = source
+        await #expect(throws: NSError.self) {
+            try await model.performConfigDeletion(named: env.config.lastPathComponent) { _ in
+                Issue.record("No replacement is available")
+                return .delete
+            } offerRecovery: { _ in false }
+        }
+        #expect(core.isRunning && FileManager.default.fileExists(atPath: env.config.path))
         let next = env.config.deletingLastPathComponent().appendingPathComponent("next.yaml")
         try Data("rules: ['MATCH,DIRECT']\n".utf8).write(to: next)
         model.reloadConfigFileList()
         #expect(model.configService.selectedConfig?.path == env.config.path)
-        model.lastCoreFailureAlertKey = "core-restart-failed"
-        model.lastCoreFailureAlertAt = Date()
-        await #expect(throws: QuickRuleError.self) { try await model.deleteConfirmedConfig(named: env.config.lastPathComponent) }
-        #expect(FileManager.default.fileExists(atPath: env.config.path))
+        var offered = false
+        try await model.performConfigDeletion(named: env.config.lastPathComponent) { _ in .handover(next) } offerRecovery: { message in
+            #expect(!message.isEmpty && !core.isRunning)
+            offered = true
+            return recover
+        }
+        #expect(offered && FileManager.default.fileExists(atPath: env.config.path))
+        #expect(model.remoteConfigSubscriptions[env.config.lastPathComponent] == source)
         #expect(model.isSelectedRoutingConfig(env.config))
         #expect(model.selectedConfigName == env.config.lastPathComponent)
+        if recover {
+            #expect(core.isRunning && model.activeConfigURL == model.canonicalProviderPath(env.config))
+            #expect(model.appliedProviderConfig?.data == (try Data(contentsOf: env.config)))
+            return
+        }
         #expect(model.appliedProviderConfig == nil && !model.isRuntimeRunning && !model.isCoreActionProcessing)
         #expect(model.apiStatus == .failed && model.runtimeVisualStatus == .failed)
         #expect(model.primaryCoreActionLabel == model.tr("app.primary.start"))
         #expect(model.acquisition.mediumFrequencyTask == nil && model.acquisition.lowFrequencyTask == nil)
+    }
+
+    @Test func configSafetyRejectsStaleDeleteAndAllowsInactiveDeletion() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let other = env.config.deletingLastPathComponent().appendingPathComponent("other.yml")
+        let changed = Data("rules: ['MATCH,REJECT']\n".utf8)
+        try Data("rules: ['MATCH,DIRECT']\n".utf8).write(to: other)
+        model.reloadConfigFileList()
+        await #expect(throws: QuickRuleError.self) {
+            try await model.performConfigDeletion(named: other.lastPathComponent) { _ in
+                try? changed.write(to: other)
+                return .delete
+            } offerRecovery: { _ in false }
+        }
+        #expect(try Data(contentsOf: other) == changed)
+        try await model.performConfigDeletion(named: other.lastPathComponent) { choices in
+            #expect(choices.isEmpty)
+            return .delete
+        } offerRecovery: { _ in false }
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+        #expect(model.isSelectedRoutingConfig(env.config) && TestController.calls.isEmpty)
+    }
+
+    @Test func configSafetyLocalImportPreservesSubscriptionOnNoOpCancelAndCopy() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let name = env.config.lastPathComponent
+        let original = try Data(contentsOf: env.config)
+        let data = Data("rules: ['MATCH,DIRECT']\n".utf8)
+        let directory = env.config.deletingLastPathComponent()
+        let occupied = directory.appendingPathComponent("personal-2.yaml")
+        try original.write(to: occupied)
+        let source = RemoteConfigSubscription(urlString: "https://feed.invalid/profile", autoUpdateEnabled: true, lastUpdateCheckAt: Date())
+        model.remoteConfigSubscriptions[name] = source
+        model.persistRemoteConfigSubscriptions()
+        let unchanged = try await model.importLocalConfig(original, named: name) { _, _, _ in
+            Issue.record("Identical import must not ask to overwrite")
+            return .replace
+        }
+        #expect(unchanged?.result == .unchanged)
+        let cancelled = try await model.importLocalConfig(data, named: name) { _, _, _ in .cancel }
+        #expect(cancelled == nil)
+        let copy = try await model.importLocalConfig(data, named: name) { conflict, suggestion, subscribed in
+            #expect(conflict == name && suggestion == "personal-3.yaml" && subscribed)
+            return .saveCopy
+        }
+        #expect(copy?.result == .saved && copy?.name == "personal-3.yaml")
+        #expect(try Data(contentsOf: directory.appendingPathComponent("personal-3.yaml")) == data)
+        #expect(try Data(contentsOf: env.config) == original)
+        #expect(try Data(contentsOf: occupied) == original)
+        #expect(model.remoteConfigSubscriptions[name] == source && model.loadPersistedRemoteConfigSubscriptions()[name] == source)
+        #expect(model.isSelectedRoutingConfig(env.config) && TestController.calls.isEmpty)
+    }
+
+    @Test func configSafetyLocalImportDoesNotOverwriteAConcurrentCopy() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let directory = env.config.deletingLastPathComponent()
+        let candidate = Data("rules: ['MATCH,DIRECT']\n".utf8)
+        let external = Data("rules: ['MATCH,REJECT']\n".utf8)
+        await #expect(throws: QuickRuleError.self) {
+            try await model.importLocalConfig(candidate, named: env.config.lastPathComponent) { _, suggestion, subscribed in
+                #expect(!subscribed)
+                try? external.write(to: directory.appendingPathComponent(suggestion))
+                return .saveCopy
+            }
+        }
+        #expect(try Data(contentsOf: directory.appendingPathComponent("personal-2.yaml")) == external)
+        #expect(TestController.calls.isEmpty)
+    }
+
+    @Test func configSafetyLocalImportUnlinksOnlyAfterSuccessfulReplacement() async throws {
+        let env = try environment()
+        let model = env.model
+        defer { model.cancelOwnedTasks(); env.clean() }
+        let name = env.config.lastPathComponent
+        let original = try Data(contentsOf: env.config)
+        let candidate = Data("rules: ['MATCH,DIRECT']\n".utf8)
+        let source = RemoteConfigSubscription(urlString: "https://feed.invalid/profile", autoUpdateEnabled: true, lastUpdateCheckAt: Date())
+        model.remoteConfigSubscriptions[name] = source
+        model.persistRemoteConfigSubscriptions()
+        TestController.reply(.http(500), to: "PUT /configs")
+        await #expect(throws: (any Error).self) {
+            try await model.importLocalConfig(candidate, named: name) { _, _, _ in .replace }
+        }
+        #expect(try Data(contentsOf: env.config) == original)
+        #expect(model.remoteConfigSubscriptions[name] == source && model.loadPersistedRemoteConfigSubscriptions()[name] == source)
+        TestController.reply(.http(204), to: "PUT /configs")
+        let result = try await model.importLocalConfig(candidate, named: name) { _, _, subscribed in
+            #expect(subscribed)
+            return .replace
+        }
+        #expect(result?.result == .applied && result?.name == name)
+        #expect(try Data(contentsOf: env.config) == candidate)
+        #expect(model.remoteConfigSubscriptions[name] == nil && model.loadPersistedRemoteConfigSubscriptions()[name] == nil)
     }
 
     @Test func controllerReadinessRequiresMatchingProcessAndReadableConfigs() async throws {

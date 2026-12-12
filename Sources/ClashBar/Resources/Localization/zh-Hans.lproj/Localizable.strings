@@ -432,6 +432,17 @@
 "fmt.remote_config.next_update_minutes" = "自动 %d 分后";
 "fmt.remote_config.last_update" = "上次 %@";
 "ui.action.copy_subscription_url" = "复制订阅链接";
+"app.config.import.unchanged" = "%@ 的内容相同，未修改文件或订阅设置。";
+"app.config.import.copy_hint" = "另存为 %@，保留现有文件。覆盖将替换原文件。";
+"app.config.import.subscribed" = "另存为 %@，保留原订阅。若替换，原配置将转为本地文件，解除订阅并停止自动更新。";
+"app.config.import.replace_subscription" = "替换并停止自动更新";
+"app.config.import.save_copy" = "另存为副本";
+"app.config.delete.replacement" = "接管配置";
+"app.config.delete.handover" = "正在使用此配置。请选择接管配置。切换会重启内核，连接可能短暂中断。接管成功后才会永久删除原配置及其订阅。";
+"app.config.delete.switch_delete" = "切换并删除";
+"app.config.delete.handover_failed" = "接管失败，原配置已保留";
+"app.config.delete.recovery" = "内核已停止。是否使用原配置 %@ 重新启动？\n\n%@";
+"app.config.delete.restart_original" = "用原配置重新启动";
 "app.config.delete.title" = "删除 %@";
 "app.config.delete.message" = "此操作将永久删除配置文件。如果这是远程订阅，订阅元数据也会被一并删除。";
 "log.config.delete.success" = "已删除配置：%@";
@@ -741,6 +752,7 @@
 "ui.action.paused_banner" = "实时刷新已暂停，列表内容已冻结";
 "ui.action.resume" = "恢复";
 "ui.action.copy_filtered_logs" = "复制筛选结果 (%d)";
+"ui.logs.display_limit" = "显示最近 %d 条，共匹配 %d 条。";
 "ui.logs.clear_confirm_title" = "清空全部日志？";
 "ui.logs.clear_confirm_message" = "将清空当前记录的 %d 条日志以及本地日志文件。";
 "ui.settings.unsaved" = "未保存";
@@ -911,6 +923,8 @@
 "ui.dav.username" = "用户名";
 "ui.dav.password" = "钥匙串密码";
 "ui.dav.http" = "HTTP 会以未加密的方式传输账号和配置。公网服务器请使用 HTTPS。";
+"ui.dav.save_settings" = "保存设置";
+"ui.dav.settings_saved" = "连接设置已保存。";
 "ui.dav.test" = "测试连接";
 "ui.dav.upload" = "立即备份上传";
 "ui.dav.connected" = "连接成功，远端目录可用。";
@@ -935,6 +949,7 @@
 "ui.dav.error.name" = "备份含无效文件名、重名或非普通文件。";
 "ui.dav.error.empty" = "没有可备份的 YAML 配置。";
 "ui.dav.error.conflict" = "本机目标已变化或无法安全写入，请刷新后重试。";
+"ui.dav.error.missing_directory" = "未找到备份目录（HTTP 404）。请检查服务器地址和路径，首次上传时可自动创建目录。";
 "ui.dav.error.status" = "WebDAV 返回 HTTP %d。";
 "ui.dav.error.local" = "请先在本机配置 %@ 中补齐该设备的私有配置段。";
 "ui.dav.error.recovery" = "部分恢复操作未能回滚。本机原件位于 %@";

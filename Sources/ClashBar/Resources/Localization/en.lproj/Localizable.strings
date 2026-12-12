@@ -432,6 +432,17 @@
 "fmt.remote_config.next_update_minutes" = "Auto in %dm";
 "fmt.remote_config.last_update" = "Last %@";
 "ui.action.copy_subscription_url" = "Copy Subscription URL";
+"app.config.import.unchanged" = "%@ is identical. The file and subscription settings are unchanged.";
+"app.config.import.copy_hint" = "Save a copy as %@ to keep the existing file. Overwriting will replace the original.";
+"app.config.import.subscribed" = "Save a copy as %@ to keep your subscription. Replacing the original converts it to a local file, removes the subscription, and stops automatic updates.";
+"app.config.import.replace_subscription" = "Replace and Stop Automatic Updates";
+"app.config.import.save_copy" = "Save a Copy";
+"app.config.delete.replacement" = "Replacement configuration";
+"app.config.delete.handover" = "This configuration is in use. Choose a replacement. Switching restarts the core and may briefly interrupt connections. The original file and its subscription will be permanently removed only after the switch succeeds.";
+"app.config.delete.switch_delete" = "Switch and Delete";
+"app.config.delete.handover_failed" = "Switch failed. Original configuration kept.";
+"app.config.delete.recovery" = "The core stopped. Restart with the original configuration %@?\n\n%@";
+"app.config.delete.restart_original" = "Restart with Original Configuration";
 "app.config.delete.title" = "Delete %@";
 "app.config.delete.message" = "This will permanently delete the config file. If it is a remote subscription, the subscription metadata will also be removed.";
 "log.config.delete.success" = "Config deleted: %@";
@@ -741,6 +752,7 @@
 "ui.action.paused_banner" = "Live updates paused";
 "ui.action.resume" = "Resume";
 "ui.action.copy_filtered_logs" = "Copy Filtered Logs (%d)";
+"ui.logs.display_limit" = "Showing the newest %d of %d matching entries.";
 "ui.logs.clear_confirm_title" = "Clear all logs?";
 "ui.logs.clear_confirm_message" = "This clears all %d recorded log entries and local log files.";
 "ui.settings.unsaved" = "Unsaved";
@@ -911,6 +923,8 @@
 "ui.dav.username" = "Username";
 "ui.dav.password" = "WebDAV password (Keychain)";
 "ui.dav.http" = "HTTP sends credentials and configurations without encryption. Use HTTPS for public servers.";
+"ui.dav.save_settings" = "Save settings";
+"ui.dav.settings_saved" = "Connection settings saved.";
 "ui.dav.test" = "Test connection";
 "ui.dav.upload" = "Back up now";
 "ui.dav.connected" = "Connected to the backup folder.";
@@ -935,6 +949,7 @@
 "ui.dav.error.name" = "The backup contains an invalid or duplicate name or a non-regular file.";
 "ui.dav.error.empty" = "No YAML configurations to back up.";
 "ui.dav.error.conflict" = "A local destination changed or could not be written safely. Refresh and retry.";
+"ui.dav.error.missing_directory" = "Backup folder not found (HTTP 404). Check the server address and path. The first upload can create the folder.";
 "ui.dav.error.status" = "WebDAV returned HTTP %d.";
 "ui.dav.error.local" = "Provide the required private sections in the local file %@ first.";
 "ui.dav.error.recovery" = "Rollback was incomplete. Original files are at %@";

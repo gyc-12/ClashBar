@@ -82,6 +82,25 @@ struct WebDAVSyncTests {
         #expect(try Data(contentsOf: a) == original)
     }
 
+    @Test func panelSafetyMissingFolderLeavesWebDAVDraftAndServerUntouched() async throws {
+        let calls = OSAllocatedUnfairLock(initialState: [String]())
+        let keychain = DAVTestPasswords()
+        let service = WebDAVSyncService(transport: DAVTestTransport { request in
+            calls.withLock { $0.append(request.httpMethod ?? "") }
+            return (404, Data())
+        }, passwords: keychain)
+        let suite = "test.dav.\(UUID())", defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let saved = WebDAVSettings(serverURL: "https://saved.invalid/", remoteDirectory: "Saved", username: "user")
+        try service.configure(saved, password: "saved-value", defaults: defaults)
+        let credentials = keychain.values.withLock { $0 }
+        let draft = WebDAVSettings(serverURL: "https://draft.invalid/", remoteDirectory: "New/Folder", username: "draft")
+        await #expect(throws: WebDAVError.status(404)) { try await service.list(draft, password: "unsaved-value") }
+        #expect(calls.withLock { $0 } == ["PROPFIND"])
+        #expect(WebDAVSettings(defaults: defaults) == saved)
+        #expect(keychain.values.withLock { $0 } == credentials)
+    }
+
     @Test func DAVRequestsParseNamespacedPropertiesAndKeepCredentialsOutOfDefaults() async throws {
         let settings = WebDAVSettings(serverURL: "https://dav.invalid/dav/", remoteDirectory: "Mac/ClashBar", username: "user")
         let backup = archive([("a.yml","mode: rule")]), bytes = try backup.encoded(), name = backup.remoteName
@@ -113,7 +132,7 @@ struct WebDAVSyncTests {
         try await service.upload(backup, settings: settings, password: "fake-pass")
         let downloaded = try await service.download(#require(list.first), settings: settings, password: "fake-pass")
         #expect(downloaded.files.first?.name == "a.yml")
-        #expect(seen.withLock { $0 } == ["MKCOL", "MKCOL", "PROPFIND", "MKCOL", "MKCOL", "PUT", "GET"])
+        #expect(seen.withLock { $0 } == ["PROPFIND", "MKCOL", "MKCOL", "PUT", "GET"])
         #expect(throws: WebDAVError.address) { try WebDAVSettings(serverURL: "file:///tmp/local").directories() }
         #expect(throws: WebDAVError.address) { try WebDAVSettings(serverURL: "https://name:pass@dav.invalid/").directories() }
         #expect(throws: WebDAVError.directory) { try WebDAVSettings(serverURL: "https://dav.invalid", remoteDirectory: "../Mac").directories() }

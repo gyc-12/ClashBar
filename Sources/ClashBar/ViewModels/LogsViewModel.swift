@@ -7,7 +7,20 @@ final class LogsViewModel: ObservableObject {
     @Published var selectedLevels: Set<LogLevelFilter> = []
     @Published var searchText: String = ""
     @Published private(set) var isPaused: Bool = false
-    @Published private(set) var visibleLogs: [AppErrorLogEntry] = []
+    static let displayLimit = 120
+    @Published private(set) var matchingLogs: [AppErrorLogEntry] = []
+    var visibleLogs: [AppErrorLogEntry] { Array(matchingLogs.prefix(Self.displayLimit)) }
+
+    // Entries are immutable. Cache only the predicate for the active filter, never their text.
+    private struct FilterKey: Equatable {
+        let sources: Set<AppLogSource>
+        let levels: Set<LogLevelFilter>
+        let keyword: String
+        let language: AppLanguage?
+    }
+
+    private var previousFilter: FilterKey?
+    private var matchCache: [UUID: Bool] = [:]
     private var pausedLogs: [AppErrorLogEntry]?
 
     init() {}
@@ -51,32 +64,35 @@ final class LogsViewModel: ObservableObject {
 
     func updateVisibleLogs(
         from logs: [AppErrorLogEntry],
+        language: AppLanguage? = nil,
         searchTextContent: @escaping (AppErrorLogEntry) -> String,
         normalizedLevel: @escaping (String) -> String,
         levelFilter: @escaping (String) -> LogLevelFilter)
     {
         let activeSource = self.isPaused ? (self.pausedLogs ?? []) : logs
-        let source = activeSource.prefix(120)
         let trimmedKeyword = self.searchText.trimmed
         let isShowingAllSources = self.selectedSources.isEmpty
         let isShowingAllLevels = self.selectedLevels.isEmpty
 
+        let key = FilterKey(sources: selectedSources, levels: selectedLevels, keyword: trimmedKeyword, language: language)
+        if previousFilter != key || matchCache.count > max(256, activeSource.count * 2) {
+            matchCache.removeAll()
+            previousFilter = key
+        }
         let nextLogs: [AppErrorLogEntry] = if trimmedKeyword.isEmpty, isShowingAllSources, isShowingAllLevels {
-            Array(source)
+            activeSource
         } else {
-            source.filter { log in
-                guard isShowingAllSources || self.selectedSources.contains(log.source) else { return false }
-                guard trimmedKeyword.isEmpty || searchTextContent(log).localizedStandardContains(trimmedKeyword)
-                else {
-                    return false
-                }
-                return isShowingAllLevels || self.selectedLevels
-                    .contains(levelFilter(normalizedLevel(log.level)))
+            activeSource.filter { log in
+                if let cached = matchCache[log.id] { return cached }
+                let matches = (isShowingAllSources || selectedSources.contains(log.source))
+                    && (isShowingAllLevels || selectedLevels.contains(levelFilter(normalizedLevel(log.level))))
+                    && (trimmedKeyword.isEmpty || searchTextContent(log).localizedStandardContains(trimmedKeyword))
+                matchCache[log.id] = matches
+                return matches
             }
         }
 
-        guard nextLogs != self.visibleLogs else { return }
-        self.visibleLogs = nextLogs
+        if nextLogs != matchingLogs { matchingLogs = nextLogs }
     }
 
     private func toggleSelection<Value: Hashable>(

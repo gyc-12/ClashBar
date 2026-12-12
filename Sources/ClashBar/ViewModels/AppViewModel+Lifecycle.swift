@@ -127,7 +127,7 @@ extension AppViewModel {
 
     private func beginLocalControllerSession() {
         self.cancelPolling()
-        self.controllerSession.invalidate()
+        self.invalidateControllerSession()
         self.deferredEditableSettingsOverlay = nil
         self.pendingAppLaunchOverlaySettings = nil
         self.modeSwitchInFlight = false
@@ -163,7 +163,10 @@ extension AppViewModel {
         Task { [weak self] in await self?.applyPendingSelection() }
     }
 
-    func restartCore(trigger: ProviderRefreshTrigger = .restart, selecting candidate: URL? = nil) async {
+    func restartCore(
+        trigger: ProviderRefreshTrigger = .restart, selecting candidate: URL? = nil,
+        onStoppedFailure: ((String) -> Void)? = nil
+    ) async {
         guard !isRemoteTarget, canChangeMachineTarget else { return }
         coreActionState = .restarting
         defer { finishCoreAction() }
@@ -220,7 +223,13 @@ extension AppViewModel {
                 self.resetStoppedRuntime(failed: true)
             }
             preserveLocalSettingsOnNextSync = false
-            self.reportCoreRestartFailure(message: tr("log.restart.failed", self.coreErrorMessage(error)))
+            let message = tr("log.restart.failed", self.coreErrorMessage(error))
+            if !self.processManager.isRunning, let onStoppedFailure {
+                self.appendLog(level: "error", message: message)
+                onStoppedFailure(message)
+            } else {
+                self.reportCoreRestartFailure(message: message)
+            }
         }
     }
 
@@ -296,7 +305,7 @@ extension AppViewModel {
         self.stopConfigDirectoryMonitoring()
         self.cancelDeferredEditableSettingsOverlaySync()
         self.cancelProviderRefresh(reason: "quit requested")
-        self.controllerSession.invalidate()
+        self.invalidateControllerSession()
         self.cancelPolling()
         self.stopRemoteConfigAutoUpdateTask()
         self.stopRemoteConfigMenuRefreshTimer()
@@ -311,10 +320,6 @@ extension AppViewModel {
         self.mihomoLogFlushTask = nil
         self.autoStartTask?.cancel()
         self.autoStartTask = nil
-        self.coreUpgradeFeedbackClearTask?.cancel()
-        self.coreUpgradeFeedbackClearTask = nil
-        self.geoUpdateFeedbackClearTask?.cancel()
-        self.geoUpdateFeedbackClearTask = nil
     }
 
     private func prepareForTermination() {

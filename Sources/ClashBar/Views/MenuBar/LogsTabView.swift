@@ -47,11 +47,12 @@ struct LogsTabView: TranslatingView {
                     .appSectionCard(padding: T.space4)
                 }
             } header: {
-                self.logsControlCard(filteredCount: logs.count, totalCount: totalSource)
+                self.logsControlCard(filteredCount: self.viewModel.matchingLogs.count, totalCount: totalSource)
             }
         }
         .onAppear { self.refreshData() }
         .onChange(of: self.logsStore.errorLogs) { _ in self.refreshData() }
+        .onChange(of: self.appViewModel.uiLanguage) { _ in self.refreshData() }
         .onChange(of: self.viewModel.selectedSources) { _ in self.refreshData() }
         .onChange(of: self.viewModel.selectedLevels) { _ in self.refreshData() }
         .onChange(of: self.viewModel.searchText) { _ in self.refreshData() }
@@ -74,6 +75,7 @@ struct LogsTabView: TranslatingView {
     private func refreshData() {
         self.viewModel.updateVisibleLogs(
             from: self.logsStore.errorLogs,
+            language: self.appViewModel.uiLanguage,
             searchTextContent: { log in self.logSearchTextContent(for: log) },
             normalizedLevel: { level in self.normalizedLogLevel(level) },
             levelFilter: { level in self.logLevelFilter(level) })
@@ -89,6 +91,11 @@ struct LogsTabView: TranslatingView {
                 self.coreLogLevelMenu
 
                 self.fractionSummaryBadge(current: filteredCount, total: totalCount)
+            }
+            if filteredCount > LogsViewModel.displayLimit {
+                Text(self.tr("ui.logs.display_limit", LogsViewModel.displayLimit, filteredCount))
+                    .font(.app(size: T.FontSize.caption))
+                    .foregroundStyle(self.nativeSecondaryLabel)
             }
             self.logsSecondaryControlRow
             if self.viewModel.isPaused {
@@ -121,9 +128,9 @@ struct LogsTabView: TranslatingView {
     var logsSecondaryControlRow: some View {
         let isFiltered = self.viewModel.hasActiveFilters
         let copyLabel = isFiltered
-            ? self.tr("ui.action.copy_filtered_logs", self.viewModel.visibleLogs.count)
+            ? self.tr("ui.action.copy_filtered_logs", self.viewModel.matchingLogs.count)
             : self.tr("ui.action.copy_all_logs")
-        let copyDisabled = isFiltered ? self.viewModel.visibleLogs.isEmpty : self.logsStore.errorLogs.isEmpty
+        let copyDisabled = self.viewModel.matchingLogs.isEmpty
 
         return HStack(spacing: T.space6) {
             self.logsLevelFilterButtons
@@ -146,8 +153,8 @@ struct LogsTabView: TranslatingView {
                 label: copyLabel,
                 toneOverride: nativeSecondaryLabel)
             {
-                if isFiltered {
-                    self.appViewModel.copyLogs(self.viewModel.visibleLogs, filtered: true)
+                if isFiltered || self.viewModel.isPaused {
+                    self.appViewModel.copyLogs(self.viewModel.matchingLogs, filtered: isFiltered)
                 } else {
                     self.appViewModel.copyAllLogs()
                 }

@@ -162,7 +162,7 @@ struct WebDAVSyncService: Sendable {
     }
 
     func list(_ settings: WebDAVSettings, password: String) async throws -> [WebDAVRemoteBackup] {
-        let url = try await collection(settings, password: password, create: true)
+        let url = try await collection(settings, password: password, create: false)
         let body = Data(#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"#.utf8)
         let data = try await request("PROPFIND", url: url, settings: settings, password: password, body: body,
                                      headers: ["Depth": "1", "Content-Type": "application/xml; charset=utf-8"],

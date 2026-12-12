@@ -35,14 +35,20 @@ struct WebDAVSyncSheetView: TranslatingView {
                 LabeledContent(tr("ui.dav.password")) { SecureField("", text: $password) }
                 if settings.serverURL.trimmed.lowercased().hasPrefix("http://") { SheetNote(text: tr("ui.dav.http"), tint: nativeWarning) }
                 HStack {
-                    Button(tr("ui.dav.test")) { perform { try await refresh(); feedback = tr("ui.dav.connected") } }
+                    Button(tr("ui.dav.test")) { perform { try await refresh(testConnection: true) } }
+                    Button(tr("ui.dav.save_settings")) {
+                        perform {
+                            try service.configure(settings, password: password, defaults: defaults)
+                            feedback = tr("ui.dav.settings_saved")
+                        }
+                    }
                     Button(tr("ui.dav.upload")) { perform { try await upload() } }.appBorderedButtonStyle(prominent: true)
                 }
             }.appSectionCard(padding: 12)
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     AppSectionHeader(tr("ui.dav.backups"), symbol: "clock.arrow.circlepath"); Spacer()
-                    Button(tr("ui.dav.refresh")) { perform { try await refresh(); feedback = tr("ui.dav.listed", rows.count) } }
+                    Button(tr("ui.dav.refresh")) { perform { try await refresh(testConnection: false) } }
                 }
                 if rows.isEmpty { Text(tr("ui.dav.empty")).foregroundStyle(.secondary) }
                 ForEach(rows) { row in
@@ -77,6 +83,7 @@ struct WebDAVSyncSheetView: TranslatingView {
             }
         }
         .onChange(of: settings) { _ in rows = []; selected = nil; pending = nil; feedback = nil }
+        .onChange(of: password) { _ in rows = []; selected = nil; pending = nil; feedback = nil }
         .onChange(of: settings.serverURL) { _ in password = "" }
         .onChange(of: settings.username) { _ in password = "" }
         .alert(tr("ui.dav.confirm"), isPresented: $confirming, presenting: pending) { backup in
@@ -100,14 +107,25 @@ struct WebDAVSyncSheetView: TranslatingView {
             defer { busy = false }
             do {
                 guard !appViewModel.isRemoteTarget else { throw QuickRuleError.contextChanged }
-                try service.configure(settings, password: password, defaults: defaults)
                 try await action()
             } catch { show(error) }
         }
     }
-    private func refresh() async throws {
-        rows = try await service.list(settings, password: password)
-        if !rows.contains(where: { $0.name == selected }) { selected = rows.first?.name }
+    private func refresh(testConnection: Bool) async throws {
+        do {
+            rows = try await service.list(settings, password: password)
+            if !rows.contains(where: { $0.name == selected }) { selected = rows.first?.name }
+            feedback = testConnection ? tr("ui.dav.connected") : tr("ui.dav.listed", rows.count)
+        } catch {
+            rows = []
+            selected = nil
+            if (error as? WebDAVError) == .status(404) {
+                failed = true
+                feedback = tr("ui.dav.error.missing_directory")
+                return
+            }
+            throw error
+        }
     }
     private func upload() async throws {
         let backup = try await appViewModel.captureWebDAVBackup()

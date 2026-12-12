@@ -93,25 +93,107 @@ extension AppViewModel {
             return
         }
 
-        let targetURL = configDirectory.appendingPathComponent(fileName, isDirectory: false)
-        let isOverwrite = FileManager.default.fileExists(atPath: targetURL.path)
-        guard !isOverwrite || self.confirmOverwriteConfig(named: fileName) else {
-            appendLog(level: "info", message: tr("log.config.import.cancelled", fileName))
-            return
-        }
-
+        let session = controllerSessionID
         do {
-            _ = try await self.replaceNativeConfig(at: targetURL) {
-                try await Task.detached(priority: .utility) { try Data(contentsOf: sourceURL) }.value
+            let data = try await Task.detached(priority: .utility) { try Data(contentsOf: sourceURL) }.value
+            guard isCurrentControllerSession(session), configService.configDirectory == configDirectory else {
+                throw QuickRuleError.contextChanged
             }
-
-            self.removeRemoteConfigSubscription(for: fileName)
-            appendLog(level: "info", message: tr("log.config.import_local.success", fileName))
-
+            guard let imported = try await importLocalConfig(data, named: fileName, resolve: confirmLocalImport) else {
+                appendLog(level: "info", message: tr("log.config.import.cancelled", fileName))
+                return
+            }
+            let message: String = switch imported.result {
+            case .unchanged: tr("app.config.import.unchanged", imported.name)
+            case .applied: tr("log.config.applied", imported.name)
+            case .saved: tr("log.config.saved", imported.name)
+            }
+            appendLog(level: "info", message: message)
+            runModalAlert(style: .informational, message: tr("ui.quick.import_local_config"),
+                          informative: message, buttons: [tr("ui.action.ok")])
         } catch {
-            appendLog(
-                level: "error",
-                message: tr("log.config.import_local.failed", fileName, self.configErrorText(error)))
+            let message = tr("log.config.import_local.failed", fileName, self.configErrorText(error))
+            appendLog(level: "error", message: message)
+            runModalAlert(style: .warning, message: tr("ui.quick.import_local_config"),
+                          informative: message, buttons: [tr("ui.action.ok")])
+        }
+    }
+
+    enum LocalImportChoice { case saveCopy, replace, cancel }
+
+    func importLocalConfig(
+        _ data: Data, named fileName: String,
+        resolve: (_ name: String, _ copyName: String, _ isSubscription: Bool) -> LocalImportChoice
+    ) async throws -> (name: String, result: ReplacementResult)? {
+        guard canBeginNativeWrite, let directory = configService.configDirectory,
+              normalizedConfigFileName(fileName) == fileName else { throw QuickRuleError.contextChanged }
+        let proposed = directory.appendingPathComponent(fileName)
+        let original = try NativeConfigTransaction.original(at: proposed)
+        // Respect the spelling on disk on case-insensitive volumes: subscriptions use exact filenames.
+        let name = original == nil ? fileName : try proposed.resourceValues(forKeys: [.nameKey]).name ?? fileName
+        if original == data { return (name, .unchanged) }
+
+        let subscription = remoteConfigSubscriptions[name]
+        let session = controllerSessionID
+        let selected = configService.selectedConfig
+        let active = activeConfigURL
+        var destination = name
+        if original != nil || subscription != nil {
+            let copyName = try self.availableCopyName(for: proposed)
+            switch resolve(name, copyName, subscription != nil) {
+            case .cancel: return nil
+            case .saveCopy: destination = copyName
+            case .replace: break
+            }
+        }
+        let replacing = destination == name
+        let expected = replacing ? original : nil
+        let target = directory.appendingPathComponent(destination)
+        guard isCurrentControllerSession(session), canBeginNativeWrite, configService.configDirectory == directory,
+              configService.selectedConfig == selected, activeConfigURL == active,
+              remoteConfigSubscriptions[destination] == (replacing ? subscription : nil)
+        else { throw QuickRuleError.contextChanged }
+        let result = try await replaceNativeConfig(at: target) {
+            // Never turn an agreed copy into an overwrite, even if a file appeared during confirmation.
+            guard try NativeConfigTransaction.original(at: target) == expected else { throw QuickRuleError.contextChanged }
+            return data
+        }
+        if replacing, result != .unchanged, let subscription, remoteConfigSubscriptions[name] == subscription {
+            removeRemoteConfigSubscription(for: name)
+        }
+        return (destination, result)
+    }
+
+    private func availableCopyName(for url: URL) throws -> String {
+        let directory = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent
+        for number in 2...10000 {
+            let suffix = "-\(number).\(url.pathExtension)"
+            var base = stem
+            while base.utf8.count + suffix.utf8.count > 255 { base.removeLast() }
+            let name = base + suffix
+            if remoteConfigSubscriptions[name] == nil,
+               !FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) {
+                return name
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
+    private func confirmLocalImport(name: String, copyName: String, isSubscription: Bool) -> LocalImportChoice {
+        let explanation = isSubscription ? tr("app.config.import.subscribed", copyName) : tr("app.config.import.copy_hint", copyName)
+        let replaceTitle = isSubscription ? tr("app.config.import.replace_subscription") : tr("ui.action.overwrite")
+        let response = runModalAlert(
+            style: .warning, message: tr("app.config.import.overwrite.title", name), informative: explanation,
+            buttons: [tr("app.config.import.save_copy"), tr("ui.action.cancel"), replaceTitle])
+        { alert in
+            alert.buttons[1].keyEquivalent = "\u{1b}"
+            alert.buttons[2].hasDestructiveAction = true
+        }
+        switch response {
+        case .alertFirstButtonReturn: return .saveCopy
+        case .alertThirdButtonReturn: return .replace
+        default: return .cancel
         }
     }
 }

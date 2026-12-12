@@ -80,24 +80,85 @@ extension AppViewModel {
         appendLog(level: "info", message: tr("log.config.remote.update_summary", updated, failed))
     }
 
-    func deleteConfigFile(named fileName: String) async {
-        guard canBeginNativeWrite, confirmDeleteConfig(named: fileName) else { return }
-        do { try await deleteConfirmedConfig(named: fileName) }
-        catch { appendLog(level: "error", message: tr("log.config.delete.failed", fileName, configErrorText(error))) }
+    enum ConfigDeletionChoice {
+        case cancel, delete, handover(URL)
     }
 
-    func deleteConfirmedConfig(named fileName: String) async throws {
-        guard canBeginNativeWrite, let target = configService.availableConfigs.first(where: { $0.lastPathComponent == fileName }),
-              let original = try NativeConfigTransaction.original(at: target) else { throw QuickRuleError.contextChanged }
-        if activeConfigURL == canonicalProviderPath(target) {
-            guard let next = configService.availableConfigs.first(where: { $0 != target }) else {
-                throw NSError(domain: "ClashBar.Config", code: 409, userInfo: [NSLocalizedDescriptionKey: tr("log.config.stop_before_delete")])
+    func deleteConfigFile(named fileName: String) async {
+        guard canBeginNativeWrite else { return }
+        do {
+            try await self.performConfigDeletion(named: fileName) { replacements in
+                self.confirmConfigDeletion(named: fileName, replacements: replacements)
+            } offerRecovery: { failure in
+                self.runModalAlert(
+                    style: .warning,
+                    message: self.tr("app.config.delete.handover_failed"),
+                    informative: self.tr("app.config.delete.recovery", fileName, failure),
+                    buttons: [self.tr("app.config.delete.restart_original"), self.tr("ui.action.cancel")]) == .alertFirstButtonReturn
             }
-            await selectConfigFile(named: next.lastPathComponent)
-            guard activeConfigURL == canonicalProviderPath(next), isSelectedRoutingConfig(next), lifecycle.pendingSelection == nil
-            else { throw QuickRuleError.contextChanged }
+        } catch {
+            let message = tr("log.config.delete.failed", fileName, configErrorText(error))
+            appendLog(level: "error", message: message)
+            runModalAlert(style: .warning, message: tr("app.config.delete.title", fileName),
+                          informative: message, buttons: [tr("ui.action.ok")])
         }
-        guard canBeginNativeWrite, try NativeConfigTransaction.original(at: target) == original else { throw QuickRuleError.contextChanged }
+    }
+
+    /// The alert can run a nested event loop. Bind the choice to the original file and session.
+    func performConfigDeletion(
+        named fileName: String,
+        decide: ([URL]) -> ConfigDeletionChoice,
+        offerRecovery: (String) -> Bool
+    ) async throws {
+        guard canBeginNativeWrite, lifecycle.pendingSelection == nil,
+              let target = configService.availableConfigs.first(where: { $0.lastPathComponent == fileName }),
+              let original = try NativeConfigTransaction.original(at: target) else { throw QuickRuleError.contextChanged }
+        let session = controllerSessionID
+        let source = remoteConfigSubscriptions[fileName]
+        let active = activeConfigURL
+        let deletingActive = active == canonicalProviderPath(target)
+        let replacements = deletingActive ? configService.availableConfigs.filter {
+            guard $0 != target, let values = try? $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else { return false }
+            return values.isRegularFile == true && values.isSymbolicLink != true
+        } : []
+        if deletingActive && replacements.isEmpty {
+            throw NSError(domain: "ClashBar.Config", code: 409,
+                          userInfo: [NSLocalizedDescriptionKey: tr("log.config.stop_before_delete")])
+        }
+
+        let choice = decide(replacements)
+        if case .cancel = choice { return }
+        func verifyOriginal() throws {
+            guard !Task.isCancelled, canBeginNativeWrite, lifecycle.pendingSelection == nil,
+                  configService.availableConfigs.contains(target), remoteConfigSubscriptions[fileName] == source,
+                  try NativeConfigTransaction.original(at: target) == original else { throw QuickRuleError.contextChanged }
+        }
+        try verifyOriginal()
+        guard isCurrentControllerSession(session), activeConfigURL == active else { throw QuickRuleError.contextChanged }
+        switch choice {
+        case .cancel: return
+        case .delete:
+            guard !deletingActive else { throw QuickRuleError.contextChanged }
+        case let .handover(next):
+            guard deletingActive, isSelectedRoutingConfig(target), replacements.contains(next),
+                  configService.availableConfigs.contains(next), try NativeConfigTransaction.original(at: next) != nil
+            else { throw QuickRuleError.contextChanged }
+            var stoppedFailure: String?
+            await restartCore(trigger: .configSwitch, selecting: next) { stoppedFailure = $0 }
+            if let stoppedFailure {
+                try verifyOriginal()
+                let stoppedSession = controllerSessionID
+                guard !processManager.isRunning, isSelectedRoutingConfig(target), offerRecovery(stoppedFailure) else { return }
+                try verifyOriginal()
+                guard isCurrentControllerSession(stoppedSession), !processManager.isRunning, isSelectedRoutingConfig(target)
+                else { throw QuickRuleError.contextChanged }
+                await startCore()
+                return
+            }
+            // Validation failures are already explained by the launch flow.
+            guard activeConfigURL == canonicalProviderPath(next), isSelectedRoutingConfig(next) else { return }
+            try verifyOriginal()
+        }
         try FileManager.default.removeItem(at: target)
         removeRemoteConfigSubscription(for: fileName)
         refreshConfigStateAfterMutation()
@@ -106,12 +167,24 @@ extension AppViewModel {
         appendLog(level: "info", message: tr("log.config.delete.success", fileName))
     }
 
-    private func confirmDeleteConfig(named fileName: String) -> Bool {
-        self.runModalAlert(
-            style: .warning,
-            message: tr("app.config.delete.title", fileName),
-            informative: tr("app.config.delete.message"),
-            buttons: [tr("ui.action.delete"), tr("ui.action.cancel")]) == .alertFirstButtonReturn
+    private func confirmConfigDeletion(named name: String, replacements: [URL]) -> ConfigDeletionChoice {
+        let picker = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 320, height: 28), pullsDown: false)
+        picker.addItems(withTitles: replacements.map(\.lastPathComponent))
+        picker.setAccessibilityLabel(tr("app.config.delete.replacement"))
+        let running = !replacements.isEmpty
+        let message = running ? tr("app.config.delete.handover") : tr("app.config.delete.message")
+        let action = running ? tr("app.config.delete.switch_delete") : tr("ui.action.delete")
+        let result = runModalAlert(
+            style: .warning, message: tr("app.config.delete.title", name), informative: message,
+            buttons: [tr("ui.action.cancel"), action])
+        { alert in
+            if running { alert.accessoryView = picker }
+            alert.buttons[1].hasDestructiveAction = true
+        }
+        guard result == .alertSecondButtonReturn else { return .cancel }
+        guard running else { return .delete }
+        guard replacements.indices.contains(picker.indexOfSelectedItem) else { return .cancel }
+        return .handover(replacements[picker.indexOfSelectedItem])
     }
 
     func showSelectedConfigInFinder() {

@@ -54,6 +54,7 @@ final class ControllerSessionCoordinator {
     var deferredEditableSettingsOverlayTask: Task<Void, Never>?
     var startupRefreshTask: Task<Void, Never>?
     var settingsFeedbackClearTask: Task<Void, Never>?
+    var coreVersionRefreshTask: Task<Void, Never>?
 
     func invalidate() {
         id = UUID()
@@ -67,5 +68,7 @@ final class ControllerSessionCoordinator {
         startupRefreshTask = nil
         settingsFeedbackClearTask?.cancel()
         settingsFeedbackClearTask = nil
+        coreVersionRefreshTask?.cancel()
+        coreVersionRefreshTask = nil
     }
 }

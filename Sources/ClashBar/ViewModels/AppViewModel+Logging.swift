@@ -8,6 +8,12 @@ extension AppViewModel {
         mihomoLogStore?.ensureLogFileExists()
     }
 
+    /// A controller change ends the presentation, not the on-disk log history.
+    func resetLogsForTargetChange() {
+        flushPendingMihomoLogsIfNeeded()
+        errorLogs.removeAll(keepingCapacity: false)
+    }
+
     func clearAllLogs() {
         mihomoLogFlushTask?.cancel()
         mihomoLogFlushTask = nil

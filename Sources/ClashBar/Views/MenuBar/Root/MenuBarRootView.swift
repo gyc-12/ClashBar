@@ -238,7 +238,7 @@ struct MenuBarRootView: TranslatingView {
         case .connections:
             ConnectionsTabView()
         case .logs:
-            LogsTabView()
+            LogsTabView().id(self.appViewModel.controllerSessionID)
         case .system:
             SystemTabView()
         }

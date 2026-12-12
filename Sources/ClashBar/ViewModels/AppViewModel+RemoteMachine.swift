@@ -56,7 +56,7 @@ extension AppViewModel {
         if !self.isRemoteTarget { self.localSettingsBeforeRemoteSwitch = self.currentEditableSettingsSnapshot() }
         self.activatedTabRefreshGeneration += 1
         self.cancelProviderRefresh(reason: "superseded")
-        self.controllerSession.invalidate()
+        self.invalidateControllerSession()
         let session = self.controllerSessionID
         self.isRuleProvidersRefreshing = false
         self.modeSwitchInFlight = false
@@ -77,7 +77,7 @@ extension AppViewModel {
         self.runtimeFindProcessMode = nil
         self.remoteMachineStore.selectTarget(target)
         self.resetTrafficPresentation()
-        self.clearAllLogs()
+        self.resetLogsForTargetChange()
         self.clearProxyPresentation()
         self.ruleItems = []
         self.ruleProviders = [:]
